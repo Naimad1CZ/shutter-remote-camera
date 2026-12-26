@@ -26,6 +26,13 @@ typedef struct {
 // A frame is valid only on PREVIEW_OK. A stale message leaves it untouched.
 PreviewStatus preview_decode(PreviewFrame *frame, const uint8_t *data, size_t size, uint8_t token);
 
+typedef struct {
+  int left, top, width, height;
+} PreviewBounds;
+
+// Largest centered rectangle that shows the entire frame, with square pixels.
+PreviewBounds preview_fit(const PreviewFrame *frame, int width, int height);
+
 // Packed pixels run continuously across rows, most significant bits first.
 static inline uint8_t preview_pixel(const PreviewFrame *frame, size_t index) {
   if (frame->color) {

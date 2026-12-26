@@ -8,7 +8,13 @@ The [Core Devices phone app](https://github.com/coredevices/mobileapp/blob/e8067
 
 The Android accessibility service reads the viewfinder via [screenshot APIs](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#takeScreenshotOfWindow(int,%20java.util.concurrent.Executor,%20android.accessibilityservice.AccessibilityService.TakeScreenshotCallback)). The device camera remains under the control of its own app. During setup the detector samples lines in from each edge. It allows bright icons inside mostly black bars and looks for a sustained transition into brighter content. A dark scene can look like a border. Only a user-confirmed crop is used.
 
-The watch requests one image at a time and waits 1.2 seconds after receipt before asking again. This bounds traffic and avoids queued frames. Real frame time also includes capture, encoding and BLE transfer. A shutter press takes priority. Stale replies are ignored and a timeout stops requests. The watch scales the preview to fit above its status line without stretching or trimming the crop.
+The watch requests one image at a time and waits 1.2 seconds after receipt before asking again. This bounds traffic and avoids queued frames. Real frame time also includes capture, encoding and BLE transfer. A shutter press takes priority. Stale replies are ignored and a timeout stops requests. The watch fits the whole selected image into 200 × 228 pixels and centres it on black. A 3∶4 portrait uses 171 × 228 pixels and a 4∶3 landscape uses 200 × 150. Countdown and status messages use the bottom bar if there is room. Otherwise the watch temporarily scales the whole image down above the text. No part of it is hidden.
+
+These Pebble Time 2 emulator screenshots use a test image with a white perimeter and four coloured corners. All four edges stay visible, including during the timer.
+
+| Portrait | Landscape | Countdown |
+| --- | --- | --- |
+| ![Portrait with black sides](docs/border-portrait.png) | ![Landscape with black bars above and below](docs/border-landscape.png) | ![Countdown below the complete portrait](docs/countdown.png) |
 
 ## Frame format
 

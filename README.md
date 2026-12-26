@@ -18,9 +18,9 @@ The development builds share the original Android package name and watch UUID. A
 ## Set up the viewfinder
 
 1. In step 4, choose **Black & white** or **Colour** and tap **Open camera and capture preview**. Point the phone at a bright, detailed scene and leave the camera open for four seconds.
-2. Return to Shutter Remote within two minutes. Check the suggested red rectangle. Drag edges or corners to resize it, drag inside it to move it, or tap **Full image** to start over. If the scene is black even though the controls are visible, cancel. Your camera may block capture.
+2. Return to Shutter Remote within two minutes. Check that the suggested red rectangle includes **all four corners of the scene**. Dark parts of the scene can be mistaken for camera controls. Drag edges or corners to resize it, drag inside it to move it, or tap **Full image** to start over. If the scene is black even though the controls are visible, cancel. Your camera may block capture.
 3. Check the camera and Pebble app package names, then tap **Save & enable**. Reopen the camera and keep the phone awake and unlocked. Use the same orientation and aspect ratio as during setup.
-4. Press **Down** on the watch. Each frame takes time to capture and transfer. Use the preview to compose a shot and allow for some delay.
+4. Press **Down** on the watch. The whole selected area fits on the screen. Black bars at the sides or above and below preserve the framing. Each frame takes time to capture and transfer. Use the preview to compose a shot and allow for some delay.
 
 | Watch button | Action |
 | --- | --- |

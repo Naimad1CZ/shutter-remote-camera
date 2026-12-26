@@ -5,6 +5,37 @@
 
 static PreviewFrame frame;
 
+static void fit_test(void) {
+  frame.width = 108;
+  frame.height = 144;
+  PreviewBounds portrait = preview_fit(&frame, 200, 228);
+  assert(portrait.left == 14 && portrait.top == 0 && portrait.width == 171 && portrait.height == 228);
+  PreviewBounds countdown = preview_fit(&frame, 200, 196);
+  assert(countdown.left == 26 && countdown.top == 0 && countdown.width == 147 && countdown.height == 196);
+  frame.width = 192;
+  frame.height = 144;
+  PreviewBounds landscape = preview_fit(&frame, 200, 228);
+  assert(landscape.left == 0 && landscape.top == 39 && landscape.width == 200 && landscape.height == 150);
+
+  // The decoder caps both dimensions at 192. Even with the footer visible, every
+  // source pixel (including the four corners) must have room on Emery.
+  for (int w = 1; w <= 192; w++) {
+    for (int h = 1; h <= 192; h++) {
+      frame.width = w;
+      frame.height = h;
+      for (int height = 196; height <= 228; height += 32) {
+        PreviewBounds r = preview_fit(&frame, 200, height);
+        assert(r.width >= w && r.height >= h);
+        assert(r.left >= 0 && r.left + r.width <= 200);
+        assert(r.top >= 0 && r.top + r.height <= height);
+        assert(r.width == 200 || r.height == height);
+        assert((r.width - 1) * w / r.width == w - 1);
+        assert((r.height - 1) * h / r.height == h - 1);
+      }
+    }
+  }
+}
+
 static void mono_test(void) {
   // Two five-pixel rows, second row starts partway through the first byte.
   uint8_t raw[] = {42, 0, 0, 5, 2, 0x85, 0xc0};
@@ -85,6 +116,7 @@ static void status_test(void) {
 }
 
 int main(void) {
+  fit_test();
   mono_test();
   color_test();
   run_test();

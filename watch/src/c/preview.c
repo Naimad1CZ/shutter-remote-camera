@@ -1,6 +1,19 @@
 #include "preview.h"
 #include <string.h>
 
+PreviewBounds preview_fit(const PreviewFrame *frame, int width, int height) {
+  if (!frame->width || !frame->height || width <= 0 || height <= 0) return (PreviewBounds){0};
+  int w = width, h = height;
+  if (width * frame->height > height * frame->width) {
+    w = (height * frame->width + frame->height / 2) / frame->height;
+    if (!w) w = 1;
+  } else {
+    h = (width * frame->height + frame->width / 2) / frame->width;
+    if (!h) h = 1;
+  }
+  return (PreviewBounds){(width - w) / 2, (height - h) / 2, w, h};
+}
+
 // The low seven bits give the run length minus one. A set high bit
 // introduces a repeated byte, otherwise the run is copied verbatim.
 static bool unpack_runs(uint8_t *dest, size_t remaining, const uint8_t *src, size_t size) {

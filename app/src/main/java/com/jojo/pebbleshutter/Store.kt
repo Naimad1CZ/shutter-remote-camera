@@ -2,7 +2,7 @@ package com.jojo.pebbleshutter
 
 import android.content.Context
 import android.graphics.Rect
-import kotlin.math.roundToInt
+import kotlin.math.ceil
 
 /** Shutter settings and confirmed preview bounds. No captured pixels are persisted. */
 class Store(context: Context) {
@@ -35,11 +35,12 @@ class Store(context: Context) {
     fun previewCrop(width: Int, height: Int): Rect? {
         if (!previewEnabled || width <= 0 || height <= 0 ||
             (height >= width) != prefs.getBoolean("portrait", false)) return null
+        // Round outward so no part of the confirmed rectangle is trimmed.
         return Rect(
-            (prefs.getFloat("left", 0f) * width).roundToInt(),
-            (prefs.getFloat("top", 0f) * height).roundToInt(),
-            (prefs.getFloat("right", 0f) * width).roundToInt(),
-            (prefs.getFloat("bottom", 0f) * height).roundToInt()
+            (prefs.getFloat("left", 0f) * width).toInt(),
+            (prefs.getFloat("top", 0f) * height).toInt(),
+            ceil(prefs.getFloat("right", 0f) * width).toInt(),
+            ceil(prefs.getFloat("bottom", 0f) * height).toInt()
         ).takeIf { !it.isEmpty && it.left >= 0 && it.top >= 0 && it.right <= width && it.bottom <= height }
     }
 

@@ -122,7 +122,7 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
             setTextColor(Color.WHITE)
             setPadding(pad, pad / 2, pad, pad / 2)
         }
-        content.addView(hint("Drag the red edges to frame only the viewfinder. If the scene is black or missing, cancel."))
+        content.addView(hint("Drag the red edges to include the whole viewfinder. Keep all four corners of the scene inside. If the scene is black or missing, cancel."))
         content.addView(editor, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         content.addView(hint(if (recipient == null) "Install a supported Pebble phone app and repeat setup to enable preview."
             else "Saving allows cropped previews from $pkg to be sent to your watch via $recipient."))

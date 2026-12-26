@@ -253,6 +253,7 @@ static void up_click(ClickRecognizerRef rec, void *ctx) {
   s_mode = s_mode == 0 ? 1 : 0;
   persist_write_int(PERSIST_MODE, s_mode);
   show_mode();
+  if (s_preview && !s_waiting) set_status(text_layer_get_text(s_big), true);
 }
 
 static void click_config(void *ctx) {
@@ -309,22 +310,17 @@ static void connection_changed(bool connected) {
 // Emery's framebuffer is a rectangular array of opaque GColor8 bytes.
 // Fit the whole crop using nearest-neighbor sampling, without allocating a
 // second full-size image or drawing thousands of individual graphics primitives.
-static void draw_frame(GContext *ctx, int width, int height) {
+static void draw_frame(GContext *ctx, PreviewBounds rect) {
   GPoint origin = layer_get_frame(window_get_root_layer(s_window)).origin;
   if (origin.x || origin.y) return; // Window is transitioning off screen.
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) return;
-  int w = width, h = width * s_frame.height / s_frame.width;
-  if (h > height) {
-    h = height;
-    w = height * s_frame.width / s_frame.height;
-  }
-  int left = (width - w) / 2, top = (height - h) / 2;
+  int w = rect.width, h = rect.height;
   for (int y = 0; y < h; y++) {
-    uint8_t *row = gbitmap_get_data_row_info(fb, top + y).data;
+    uint8_t *row = gbitmap_get_data_row_info(fb, rect.top + y).data;
     int start = (y * s_frame.height / h) * s_frame.width;
     for (int x = 0; x < w; x++) {
-      row[left + x] = preview_pixel(&s_frame, start + x * s_frame.width / w);
+      row[rect.left + x] = preview_pixel(&s_frame, start + x * s_frame.width / w);
     }
   }
   graphics_release_frame_buffer(ctx, fb);
@@ -332,23 +328,31 @@ static void draw_frame(GContext *ctx, int width, int height) {
 
 static void viewfinder_update(Layer *layer, GContext *ctx) {
   GRect b = layer_get_bounds(layer);
-  int width = b.size.w, height = b.size.h - 32;
+  int width = b.size.w, height = b.size.h;
+  const int footer = 32;
+  const char *status = text_layer_get_text(s_status);
+  bool show_status = !s_countdown && status && *status;
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, b, 0, GCornerNone);
   if (s_frame.width) {
-    draw_frame(ctx, width, height);
+    PreviewBounds rect = preview_fit(&s_frame, width, height);
+    // Keep all four edges visible. Use the existing black bar for transient text
+    // when it fits, otherwise temporarily fit the entire image above the text.
+    if ((s_countdown || show_status) && rect.top + rect.height > height - footer) {
+      rect = preview_fit(&s_frame, width, height - footer);
+    }
+    draw_frame(ctx, rect);
+    if (!s_countdown && !show_status) return;
   } else {
     graphics_context_set_text_color(ctx, GColorWhite);
     graphics_draw_text(ctx, "Waiting for camera", fonts_get_system_font(FONT_KEY_GOTHIC_18),
                        GRect(0, height / 2 - 12, width, 24), GTextOverflowModeWordWrap,
                        GTextAlignmentCenter, NULL);
   }
-  const char *status = text_layer_get_text(s_status);
-  bool show_status = !s_countdown && status && *status;
   graphics_context_set_text_color(ctx, s_countdown ? GColorOrange : GColorWhite);
   graphics_draw_text(ctx, show_status ? status : text_layer_get_text(s_big),
                      fonts_get_system_font(show_status ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(0, height, width, 32), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+                     GRect(0, height - footer, width, footer), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
 static TextLayer *make_layer(Layer *root, GRect r, const char *font, GTextAlignment align) {
