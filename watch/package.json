@@ -1,7 +1,7 @@
 {
   "name": "shutter-remote",
   "author": "Jojo",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "keywords": [
     "pebble-app"
   ],
@@ -30,7 +30,7 @@
     },
     "companionApp": {
       "android": {
-        "url": "https://github.com/jojo-pebble/shutter-remote/releases/latest",
+        "url": "https://github.com/Naimad1CZ/shutter-remote-camera/tree/feature/camera-preview",
         "apps": [
           {
             "package": "com.jojo.pebbleshutter"

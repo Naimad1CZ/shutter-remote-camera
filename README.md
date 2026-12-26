@@ -1,46 +1,46 @@
 <p align="center"><img src="store/icon-large-144.png" width="144" alt="Shutter Remote"></p>
 
-# Shutter Remote
+# Shutter Remote with camera preview
 
-Take photos with your phone's built-in camera by pressing a button on your Pebble Time 2.
+Use a **Pebble Time 2** to frame a shot and press the shutter in your usual Android camera app. The camera app still takes, processes and saves the photo. The watch receives a small copy of the viewfinder for framing.
 
-## Get it
+This development branch adds optional preview to [Jojo's Shutter Remote](https://github.com/jojo-pebble/shutter-remote). Install both apps from this branch. The upstream 1.1 release only supports shutter control.
 
-**1. Phone app (Android 8 or newer)**
+## Get started
 
-[**Download the APK**](https://github.com/jojo-pebble/shutter-remote/releases/download/v1.1/app-debug.apk)
+1. Install the Android debug APK built from this branch. Shutter control works on Android 8 or later. Preview requires Android 11 or later and a camera app that allows screenshots.
+2. Open [shutter-remote.pbw](watch/shutter-remote.pbw) with the Pebble phone app. Allow the Android companion to communicate with your watch if prompted.
+3. In **Shutter Remote** on the phone, enable its accessibility service. Teach it the camera's shutter button and try a test photo. If Android disables the switch for a sideloaded app, review the app's permissions before choosing **Allow restricted settings** in Android's app info menu.
+4. To use the shutter alone, leave step 4 off. For a live viewfinder, follow the preview setup below.
 
-1. Open the downloaded file. If Android asks, allow installing apps from your browser (Settings > Install unknown apps).
-2. Open **Shutter Remote** and follow the three short steps on the screen: turn on the service, press your camera's shutter button once so the app remembers it, and take a test photo.
-3. Keep the phone screen on and unlocked while you use the watch.
+The development builds share the original Android package name and watch UUID. Android rejects an update signed with another key. If you choose to uninstall the old phone app to test a different build, its setup will be lost. Installing the watch build replaces the original watch app.
 
-**2. Watch app**
+## Set up the viewfinder
 
-Install **Shutter Remote** from the Pebble Appstore (category Remotes), or open `watch/shutter-remote.pbw` from this repository with the Pebble app.
+1. In step 4, choose **Black & white** or **Colour** and tap **Open camera and capture preview**. Point the phone at a bright, detailed scene and leave the camera open for four seconds.
+2. Return to Shutter Remote within two minutes. Check the suggested red rectangle. Drag edges or corners to resize it, drag inside it to move it, or tap **Full image** to start over. If the scene is black even though the controls are visible, cancel. Your camera may block capture.
+3. Check the camera and Pebble app package names, then tap **Save & enable**. Reopen the camera and keep the phone awake and unlocked. Use the same orientation and aspect ratio as during setup.
+4. Press **Down** on the watch. Each frame takes time to capture and transfer. Use the preview to compose a shot and allow for some delay.
 
-## How to use
+| Watch button | Action |
+| --- | --- |
+| Up | Switch between instant and a three-second timer |
+| Middle | Press the shutter, start a countdown or cancel a running countdown |
+| Down | Show or hide the preview |
 
-1. On the phone open Shutter Remote and follow the three steps: turn on the service, press your camera's shutter once so the app remembers it, and take a test photo.
-2. On the watch open Shutter Remote. Up: switch between Instant and 3 s timer. Middle: take a photo (in video mode: start/stop).
-3. The watch vibrates briefly when the shutter was pressed; a double vibration means it did not work (camera not on screen, service off, or button not set up).
+The watch starts with preview off. During a countdown it holds the last image. A short vibration acknowledges a shutter press. A double vibration indicates a problem. The phone cannot verify that the camera saved the file.
 
-The phone screen must be on and unlocked. The app only presses the button in the camera app it has remembered.
+## Privacy and troubleshooting
 
-## For developers
+- On Android 14 and later, Shutter Remote requests a screenshot of the camera window. Android 11–13 capture the whole display. The app checks for the saved camera and rejects other visible app windows, but notifications and overlays can still appear inside the selected area.
+- The setup image stays in memory. Shutter Remote saves the crop coordinates, camera and Pebble app names and colour preference. It sends cropped images via the Pebble phone app only in response to watch requests. A camera's built-in photo review or menus could appear inside the crop.
+- Press **Down** again or close the watch app to stop requesting frames. In step 4, **Turn off and forget preview** revokes consent and clears the crop. Changing the saved camera also clears it.
+- Recalibrate after rotating the phone, changing camera layouts or switching Pebble phone apps. If capture is blocked or the watch cannot receive large messages, shutter control remains available. Try black and white if colour transfers are slow.
 
-### Install the watch app from Terminal
+## Build and test
 
-```
-pebble install --cloudpebble watch/shutter-remote.pbw
-```
+- **Phone** • Open the project in Android Studio or use JDK 25, Gradle 9.6.0 and Android SDK 37.0. Run `gradle :app:assembleDebug :app:lintDebug`. The APK is in `app/build/outputs/apk/debug/`.
+- **Watch** • Run `pebble build` inside `watch/` with the Pebble SDK (tested with 4.44). Install `watch/build/watch.pbw` with the phone app or use `pebble install --cloudpebble watch/build/watch.pbw` from the repository root.
+- **Host checks** • With Kotlin CLI, Java and a C11 compiler available, run `./tests/run.sh`. This checks black-bar detection, malformed packets and real Kotlin encoder output against the watch's C decoder.
 
-To rebuild the watch app after changes, run `pebble build` inside `watch/`.
-
-### Build the phone app (Android Studio)
-
-1. File > Open > the project folder (the one with `settings.gradle.kts`).
-2. Wait for "Gradle sync" to finish.
-3. To install on your phone over Wi-Fi: pick the phone at the top and press the green Run button.
-4. To make a shareable file: Build > Build APK(s); the file appears in `app/build/outputs/apk/debug/`.
-
-Versions: Android Gradle Plugin 9.4.1, Gradle 9.6.0, Kotlin built into the plugin. The only third-party library is PebbleKit 2 (io.rebble.pebblekit2:client).
+See [Preview design and device tests](PREVIEW.md) for the frame format, compression results and battery test procedure.

@@ -1,14 +1,52 @@
 package com.jojo.pebbleshutter
 
 import android.content.Context
+import android.graphics.Rect
+import kotlin.math.roundToInt
 
-/** What is saved about the shutter button: which app, which button and where it is on screen. */
+/** Shutter settings and confirmed preview bounds. No captured pixels are persisted. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("shutter", Context.MODE_PRIVATE)
 
     var cameraPackage: String?
         get() = prefs.getString("pkg", null)
-        set(v) = prefs.edit().putString("pkg", v).apply()
+        set(v) {
+            if (v != cameraPackage) forgetPreview()
+            prefs.edit().putString("pkg", v).apply()
+        }
+
+    var previewColor: Boolean
+        get() = prefs.getBoolean("previewColor", false)
+        set(v) = prefs.edit().putBoolean("previewColor", v).apply()
+
+    val previewRecipient: String? get() = prefs.getString("previewRecipient", null)
+
+    val previewEnabled: Boolean
+        get() = isSetUp && previewRecipient != null && prefs.getString("cropPackage", null) == cameraPackage
+
+    fun savePreviewCrop(pkg: String, recipient: String, portrait: Boolean, crop: Crop) {
+        if (!isSetUp || cameraPackage != pkg) return
+        prefs.edit().putString("cropPackage", pkg).putString("previewRecipient", recipient)
+            .putBoolean("portrait", portrait)
+            .putFloat("left", crop.left).putFloat("top", crop.top)
+            .putFloat("right", crop.right).putFloat("bottom", crop.bottom).apply()
+    }
+
+    fun previewCrop(width: Int, height: Int): Rect? {
+        if (!previewEnabled || width <= 0 || height <= 0 ||
+            (height >= width) != prefs.getBoolean("portrait", false)) return null
+        return Rect(
+            (prefs.getFloat("left", 0f) * width).roundToInt(),
+            (prefs.getFloat("top", 0f) * height).roundToInt(),
+            (prefs.getFloat("right", 0f) * width).roundToInt(),
+            (prefs.getFloat("bottom", 0f) * height).roundToInt()
+        ).takeIf { !it.isEmpty && it.left >= 0 && it.top >= 0 && it.right <= width && it.bottom <= height }
+    }
+
+    fun forgetPreview() {
+        prefs.edit().remove("cropPackage").remove("portrait").remove("previewColor").remove("previewRecipient")
+            .remove("left").remove("top").remove("right").remove("bottom").apply()
+    }
 
     var viewId: String?
         get() = prefs.getString("viewId", null)

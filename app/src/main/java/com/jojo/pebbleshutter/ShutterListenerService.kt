@@ -6,6 +6,8 @@ import io.rebble.pebblekit2.common.model.PebbleDictionary
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
 import io.rebble.pebblekit2.common.model.ReceiveResult
 import io.rebble.pebblekit2.common.model.WatchIdentifier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -21,9 +23,15 @@ class ShutterListenerService : BasePebbleListenerService() {
         // The same numbers are used in src/c/main.c on the watch
         private const val KEY_COMMAND = 1u
         private const val KEY_RESULT = 2u
+        private const val KEY_REQUEST = 3u
+        private const val KEY_FRAME = 4u
         private const val CMD_SHOOT = 1
+        private const val CMD_PREVIEW = 2
         private const val RES_SERVICE_OFF = 4
     }
+
+    // A replacement request, shutter press or watch exit can invalidate a pending frame.
+    private val frames = mutableMapOf<WatchIdentifier, Job>()
 
     override suspend fun onMessageReceived(
         watchappUUID: UUID,
@@ -32,14 +40,33 @@ class ShutterListenerService : BasePebbleListenerService() {
     ): ReceiveResult {
         if (watchappUUID != WATCHAPP_UUID) return ReceiveResult.Nack
 
-        val command = when (val item = data[KEY_COMMAND]) {
+        fun number(key: UInt) = when (val item = data[key]) {
             is PebbleDictionaryItem.UInt32 -> item.value.toInt()
             is PebbleDictionaryItem.Int32 -> item.value
             is PebbleDictionaryItem.UInt8 -> item.value.toInt()
             is PebbleDictionaryItem.Int8 -> item.value.toInt()
             else -> null
         }
-        if (command != CMD_SHOOT) return ReceiveResult.Ack
+        when (number(KEY_COMMAND)) {
+            CMD_PREVIEW -> {
+                val token = number(KEY_REQUEST)?.takeIf { it in 0..255 } ?: return ReceiveResult.Nack
+                frames.remove(watch)?.cancel()
+                frames[watch] = coroutineScope.launch {
+                    val bytes = try {
+                        previewFrame(applicationContext, token.toByte())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ShutterService.log("Preview unavailable: ${e.javaClass.simpleName}")
+                        byteArrayOf(token.toByte(), 3)
+                    }
+                    reply(watch, mapOf(KEY_FRAME to PebbleDictionaryItem.Bytes(bytes)))
+                }
+                return ReceiveResult.Ack
+            }
+            CMD_SHOOT -> frames.remove(watch)?.cancel()
+            else -> return ReceiveResult.Ack
+        }
 
         val service = ShutterService.instance
         val code = if (service == null) {
@@ -51,19 +78,21 @@ class ShutterListenerService : BasePebbleListenerService() {
         }
 
         // The reply is sent separately so the acknowledgement is not delayed
-        coroutineScope.launch { reply(watch, code) }
+        coroutineScope.launch { reply(watch, mapOf(KEY_RESULT to PebbleDictionaryItem.UInt8(code))) }
         return ReceiveResult.Ack
     }
 
-    private suspend fun reply(watch: WatchIdentifier, code: Int) {
-        val sender = DefaultPebbleSender(this)
+    private suspend fun reply(watch: WatchIdentifier, data: PebbleDictionary) {
+        val sender = DefaultPebbleSender(applicationContext)
         try {
             val result = sender.sendDataToPebble(
                 WATCHAPP_UUID,
-                mapOf(KEY_RESULT to PebbleDictionaryItem.UInt8(code)),
+                data,
                 listOf(watch)
             )
             if (result == null) ShutterService.log("Could not reply to the watch: the Pebble app is unavailable")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ShutterService.log("Error replying to the watch: ${e.message}")
         } finally {
@@ -76,6 +105,9 @@ class ShutterListenerService : BasePebbleListenerService() {
     }
 
     override fun onAppClosed(watchappUUID: UUID, watch: WatchIdentifier) {
-        if (watchappUUID == WATCHAPP_UUID) ShutterService.log("Shutter Remote closed on the watch")
+        if (watchappUUID == WATCHAPP_UUID) {
+            frames.remove(watch)?.cancel()
+            ShutterService.log("Shutter Remote closed on the watch")
+        }
     }
 }

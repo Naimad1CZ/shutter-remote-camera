@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
@@ -15,13 +16,14 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
 /**
- * The only screen of the app: three simple steps (turn on the service, show the shutter button, try it)
- * and a hidden "Troubleshooting" section.
+ * The three shutter setup steps, optional watch preview and troubleshooting.
  */
 class MainActivity : Activity() {
 
@@ -35,11 +37,17 @@ class MainActivity : Activity() {
     private lateinit var logView: TextView
     private lateinit var troubleshooting: LinearLayout
     private lateinit var troubleshootingToggle: TextView
+    private lateinit var cropSetup: CropSetup
+    private lateinit var previewStatus: TextView
+    private lateinit var previewForget: Button
+    private lateinit var mono: RadioButton
+    private lateinit var color: RadioButton
     private val badges = ArrayList<TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        cropSetup = CropSetup(this, store) { refresh() }
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
 
@@ -78,6 +86,8 @@ class MainActivity : Activity() {
         }, margins(top = 12))
         col.addView(step3, margins(top = 12))
 
+        col.addView(previewCard(), margins(top = 12))
+
         col.addView(
             label("Then open Shutter Remote on your watch and press the middle button. The phone screen must be on and unlocked.", 14f, grey),
             margins(top = 20)
@@ -102,6 +112,7 @@ class MainActivity : Activity() {
             withService { it.startTapCalibration(3000); openCamera() }
         }, margins(top = 8))
         troubleshooting.addView(button("Forget the saved button", primary = false) {
+            cropSetup.clear()
             store.clear()
             ShutterService.log("Saved button removed")
             refresh()
@@ -132,11 +143,61 @@ class MainActivity : Activity() {
         super.onResume()
         ShutterService.onLogChanged = { refresh() }
         refresh()
+        cropSetup.resume()
     }
 
     override fun onPause() {
+        cropSetup.pause()
         ShutterService.onLogChanged = null
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        cropSetup.clear()
+        super.onDestroy()
+    }
+
+    private fun previewCard(): LinearLayout {
+        val privacy = when {
+            Build.VERSION.SDK_INT < 30 -> "Watch preview needs Android 11 or newer. The shutter works without it."
+            Build.VERSION.SDK_INT < 34 -> "Android captures the whole display while the saved camera is open. Notifications and overlays could appear in the crop."
+            else -> "Android captures only the saved camera window while it is open."
+        }
+        val card = card(4, "Watch preview (optional)", privacy)
+        if (Build.VERSION.SDK_INT < 30) return card
+        card.addView(label("Setup takes one screenshot in memory. After saving the crop, press Down on your Pebble to start or stop receiving that area. Keep the same phone orientation. Screenshots are never saved to storage.", 14f, grey), margins(8))
+        previewStatus = label("", 14f, Color.WHITE, bold = true)
+        card.addView(previewStatus, margins(12))
+        fun option(title: String) = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = title
+            setTextColor(Color.WHITE)
+        }
+        mono = option("Black & white · 1 bit (faster)")
+        color = option("Colour · 4 bit (16 colours)")
+        card.addView(RadioGroup(this).apply {
+            addView(mono)
+            addView(color)
+            setOnCheckedChangeListener { _, id -> store.previewColor = id == color.id }
+        }, margins(8))
+        card.addView(label("Point the camera at a bright scene. Keep it open for 4 seconds, then return here to check the red rectangle.", 14f, grey), margins(8))
+        card.addView(button("Open camera and capture preview", primary = true) {
+            withService {
+                val pkg = store.cameraPackage
+                if (!store.isSetUp || pkg == null) {
+                    Toast.makeText(this, "Set up the shutter button first (step 2)", Toast.LENGTH_LONG).show()
+                } else if (openCamera(pkg)) {
+                    cropSetup.start(pkg)
+                }
+            }
+        }, margins(12))
+        previewForget = button("Turn off and forget preview", primary = false) {
+            cropSetup.clear()
+            store.forgetPreview()
+            refresh()
+        }
+        card.addView(previewForget, margins(8))
+        return card
     }
 
     private fun refresh() {
@@ -145,6 +206,14 @@ class MainActivity : Activity() {
         setBadge(badges[0], 1, serviceOn)
         setBadge(badges[1], 2, setUp)
         setBadge(badges[2], 3, false)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val enabled = store.previewEnabled
+            setBadge(badges[3], 4, enabled)
+            previewForget.visibility = if (enabled) View.VISIBLE else View.GONE
+            previewStatus.text = if (enabled) "Preview enabled via ${store.previewRecipient}"
+                else "Preview off · ${store.cameraPackage ?: "Set up the shutter first"}"
+            (if (store.previewColor) color else mono).isChecked = true
+        }
         status.text = when {
             !serviceOn -> "Let's get started — begin with step 1."
             !setUp -> "Nice. Now step 2."
@@ -162,13 +231,16 @@ class MainActivity : Activity() {
         action(s)
     }
 
-    private fun openCamera() {
-        val pkg = store.cameraPackage
+    private fun openCamera(onlyPackage: String? = null): Boolean {
+        val pkg = onlyPackage ?: store.cameraPackage
         val launch = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
-        try {
-            startActivity(launch ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+        return try {
+            startActivity(launch ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).setPackage(onlyPackage))
+            true
         } catch (e: Exception) {
             ShutterService.log("Could not open the camera, please open it yourself")
+            if (onlyPackage != null) Toast.makeText(this, "Could not open the saved camera. Repeat step 2.", Toast.LENGTH_LONG).show()
+            false
         }
     }
 

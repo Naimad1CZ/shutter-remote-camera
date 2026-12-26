@@ -1,0 +1,103 @@
+package com.jojo.pebbleshutter
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.abs
+
+/** Fit the entire screenshot on screen. Drag a side or corner to resize, or the inside to move. */
+class CropView(context: Context, private val image: Bitmap) : View(context) {
+    private val dp = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val frame = RectF()
+    private val box = RectF()
+    private var horizontal = 0
+    private var vertical = 0
+    private var lastX = 0f
+    private var lastY = 0f
+    var crop = detectCrop(image.width, image.height, image::getPixel)
+        private set
+
+    fun reset() {
+        crop = Crop()
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (image.isRecycled) return
+        val scale = minOf((width - 24 * dp) / image.width, (height - 24 * dp) / image.height)
+        if (scale <= 0f) return
+        val dx = (width - image.width * scale) / 2
+        val dy = (height - image.height * scale) / 2
+        frame.set(dx, dy, width - dx, height - dy)
+        box.set(dx + frame.width() * crop.left, dy + frame.height() * crop.top,
+            dx + frame.width() * crop.right, dy + frame.height() * crop.bottom)
+        canvas.drawBitmap(image, null, frame, paint)
+        canvas.save()
+        canvas.clipRect(frame)
+        canvas.clipOutRect(box)
+        canvas.drawColor(0x99000000.toInt())
+        canvas.restore()
+
+        paint.color = Color.RED
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2.5f * dp
+        canvas.drawRect(box, paint)
+        paint.style = Paint.Style.FILL
+        for (x in floatArrayOf(box.left, box.centerX(), box.right)) {
+            for (y in floatArrayOf(box.top, box.centerY(), box.bottom)) {
+                if (x != box.centerX() || y != box.centerY()) {
+                    canvas.drawCircle(x, y, 5 * dp, paint)
+                }
+            }
+        }
+    }
+
+    private fun edge(position: Float, low: Float, high: Float): Int = when {
+        minOf(abs(position - low), abs(position - high)) > 24 * dp -> 0
+        abs(position - low) < abs(position - high) -> -1
+        else -> 1
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (frame.isEmpty) return false
+        val x = event.x
+        val y = event.y
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (x !in box.left - 24 * dp..box.right + 24 * dp ||
+                    y !in box.top - 24 * dp..box.bottom + 24 * dp) return false
+                horizontal = edge(x, box.left, box.right)
+                vertical = edge(y, box.top, box.bottom)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = (x - lastX) / frame.width()
+                val dy = (y - lastY) / frame.height()
+                val (l, t, r, b) = crop
+                crop = if (horizontal == 0 && vertical == 0) {
+                    val mx = dx.coerceIn(-l, 1f - r)
+                    val my = dy.coerceIn(-t, 1f - b)
+                    Crop(l + mx, t + my, r + mx, b + my)
+                } else {
+                    Crop(
+                        if (horizontal < 0) (l + dx).coerceIn(0f, maxOf(0f, r - 0.1f)) else l,
+                        if (vertical < 0) (t + dy).coerceIn(0f, maxOf(0f, b - 0.1f)) else t,
+                        if (horizontal > 0) (r + dx).coerceIn(minOf(1f, l + 0.1f), 1f) else r,
+                        if (vertical > 0) (b + dy).coerceIn(minOf(1f, t + 0.1f), 1f) else b
+                    )
+                }
+                invalidate()
+            }
+        }
+        lastX = x
+        lastY = y
+        return true
+    }
+}
