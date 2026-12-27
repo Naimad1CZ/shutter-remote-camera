@@ -11,7 +11,11 @@ internal object PreviewCodec {
     data class FrameSpec(val width: Int, val height: Int, val color: Boolean)
 
     // Choose the format for this request only. A 144×168 mono display has a 3 KiB inbox.
-    fun frameSpec(width: Int, height: Int, displayColor: Boolean, preferColor: Boolean): FrameSpec {
+    fun frameSpec(
+        sourceWidth: Int, sourceHeight: Int, displayColor: Boolean, preferColor: Boolean, turns: Int = 0
+    ): FrameSpec {
+        val width = if (turns % 2 == 0) sourceWidth else sourceHeight
+        val height = if (turns % 2 == 0) sourceHeight else sourceWidth
         require(width > 0 && height > 0)
         val color = displayColor && preferColor
         val (maxWidth, maxHeight) = when {

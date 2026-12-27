@@ -21,7 +21,9 @@
 #define TIMER_SECONDS 3
 #define REPLY_TIMEOUT_MS 4000
 #define STATUS_SHOW_MS 3500
-#define FRAME_INTERVAL_MS 1200
+#define FRAME_INTERVAL_MS 500
+#define PREVIEW_RETRY_MS 1000
+#define CAMERA_WAIT_MS 10000
 #define FRAME_TIMEOUT_MS 8000
 
 static Window *s_window;
@@ -43,10 +45,11 @@ static char s_big_buf[12];
 static PreviewFrame s_frame;
 static bool s_large_inbox;
 static bool s_preview;
-static bool s_frame_pending;
 static uint8_t s_token;
 static uint8_t s_retries;
 static AppTimer *s_frame_timer;
+static AppTimer *s_frame_timeout; // Non-NULL exactly while awaiting a frame.
+static AppTimer *s_camera_timer;
 
 static void cancel_timer(AppTimer **timer) {
   if (*timer) app_timer_cancel(*timer);
@@ -112,14 +115,20 @@ static void try_shoot(void *data) {
   }
 }
 
-static void next_frame(void);
+static void request_frame(void *data);
+static void stop_preview(const char *error);
+
+static void next_frame(uint32_t delay_ms) {
+  s_frame_timer = app_timer_register(delay_ms, request_frame, NULL);
+  if (!s_frame_timer) stop_preview("Preview unavailable");
+}
 
 static void send_shoot(void) {
   // The phone drops unfinished frame requests to prioritize the shutter.
   if (s_preview) {
-    s_frame_pending = false;
+    cancel_timer(&s_frame_timeout);
     cancel_timer(&s_frame_timer);
-    next_frame();
+    next_frame(FRAME_INTERVAL_MS);
   }
   s_waiting = true;
   set_status("Shooting…", false);
@@ -129,37 +138,46 @@ static void send_shoot(void) {
 
 static void stop_preview(const char *error) {
   cancel_timer(&s_frame_timer);
+  cancel_timer(&s_frame_timeout);
+  cancel_timer(&s_camera_timer);
   s_preview = false;
-  s_frame_pending = false;
   memset(&s_frame, 0, sizeof(s_frame));
   layer_set_hidden(s_viewfinder, true);
   if (error && !s_waiting && !s_countdown) set_status(error, true);
 }
 
-static void request_frame(void *data);
+static void camera_timeout(void *data) {
+  s_camera_timer = NULL;
+  stop_preview("Unlock and open camera");
+}
 
-static void next_frame(void) {
-  s_frame_timer = app_timer_register(FRAME_INTERVAL_MS, request_frame, NULL);
+static void wait_for_camera(void) {
+  // Discard the last picture as soon as the camera is no longer visible.
+  memset(&s_frame, 0, sizeof(s_frame));
+  layer_mark_dirty(s_viewfinder);
+  // One deadline for the whole wait, even if a poll is still in flight.
+  if (!s_camera_timer) s_camera_timer = app_timer_register(CAMERA_WAIT_MS, camera_timeout, NULL);
+  if (s_camera_timer) next_frame(PREVIEW_RETRY_MS);
+  else stop_preview("Unlock and open camera");
 }
 
 static void retry_preview(void) {
-  s_frame.width = 0; // Do not leave an old image on screen as a live preview.
-  layer_mark_dirty(s_viewfinder);
-  if (++s_retries <= 2) next_frame();
+  // A transient busy reply can leave the last frame in place briefly.
+  if (++s_retries <= 2) next_frame(PREVIEW_RETRY_MS);
   else stop_preview("Preview unavailable");
 }
 
 static void frame_timeout(void *data) {
-  s_frame_timer = NULL;
+  s_frame_timeout = NULL;
   stop_preview("Preview timed out");
 }
 
-// Only one request in flight. Start the interval after the reply, so a slow
-// Bluetooth transfer never creates a queue of old frames.
+// Keep updating during the countdown. The shutter itself takes priority.
 static void request_frame(void *data) {
   s_frame_timer = NULL;
-  if (s_waiting || s_countdown) {
-    next_frame();
+  if (s_frame_timeout) return; // A slow frame will restart polling on arrival.
+  if (s_waiting) {
+    next_frame(FRAME_INTERVAL_MS);
     return;
   }
   s_token++;
@@ -169,26 +187,29 @@ static void request_frame(void *data) {
   } else if (result != APP_MSG_OK) {
     stop_preview("Phone disconnected");
   } else {
-    s_frame_pending = true;
-    s_frame_timer = app_timer_register(FRAME_TIMEOUT_MS, frame_timeout, NULL);
+    // Measure the interval from the request, independent of wall-clock changes.
+    s_frame_timeout = app_timer_register(FRAME_TIMEOUT_MS, frame_timeout, NULL);
+    if (s_frame_timeout) next_frame(FRAME_INTERVAL_MS);
+    else stop_preview("Preview unavailable");
   }
 }
 
 static void receive_frame(const Tuple *tuple) {
-  if (!s_preview || !s_frame_pending || tuple->type != TUPLE_BYTE_ARRAY) return;
+  if (!s_frame_timeout || tuple->type != TUPLE_BYTE_ARRAY) return;
   PreviewStatus status = preview_decode(&s_frame, tuple->value->data, tuple->length, s_token);
   if (status == PREVIEW_STALE) return;
-  cancel_timer(&s_frame_timer);
-  s_frame_pending = false;
+  cancel_timer(&s_frame_timeout);
+  if (status != PREVIEW_OK) cancel_timer(&s_frame_timer);
   switch (status) {
     case PREVIEW_OK:
+      cancel_timer(&s_camera_timer);
       s_retries = 0;
       layer_mark_dirty(s_viewfinder);
-      next_frame();
+      if (!s_frame_timer) next_frame(1); // The interval elapsed during transfer.
       break;
     case PREVIEW_RETRY: retry_preview(); break;
     case PREVIEW_SETUP: stop_preview("Set up preview on phone"); break;
-    case PREVIEW_NO_CAMERA: stop_preview("Unlock and open camera"); break;
+    case PREVIEW_NO_CAMERA: wait_for_camera(); break;
     case PREVIEW_BLOCKED: stop_preview("Cannot capture preview"); break;
     case PREVIEW_SERVICE_OFF: stop_preview("Turn on phone service"); break;
     case PREVIEW_UNSUPPORTED: stop_preview("Preview needs Android 11+"); break;
@@ -201,14 +222,14 @@ static void down_click(ClickRecognizerRef rec, void *ctx) {
     stop_preview(NULL);
     return;
   }
-  if (s_waiting || s_countdown) return;
+  if (s_waiting) return;
   if (!s_large_inbox) {
     set_status("Preview needs a larger inbox", true);
     return;
   }
   s_preview = true;
   s_retries = 0;
-  set_status("", false);
+  if (!s_countdown) set_status("", false);
   layer_set_hidden(s_viewfinder, false);
   request_frame(NULL);
 }
@@ -293,14 +314,14 @@ static void inbox_received(DictionaryIterator *iter, void *ctx) {
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *ctx) {
   Tuple *request = dict_find(iter, KEY_REQUEST);
   if (request) {
-    if (s_frame_pending && request->value->uint8 == s_token) stop_preview("Preview failed");
+    if (s_frame_timeout && request->value->uint8 == s_token) stop_preview("Preview failed");
   } else if (s_waiting && !s_shoot_retry) {
     fail("Phone disconnected");
   }
 }
 
 static void inbox_dropped(AppMessageResult reason, void *ctx) {
-  if (s_frame_pending && (reason & APP_MSG_BUFFER_OVERFLOW)) {
+  if (s_frame_timeout && (reason & APP_MSG_BUFFER_OVERFLOW)) {
     stop_preview(PBL_IF_COLOR_ELSE("Frame too large. Try B&W", "Frame too large"));
   }
 }
@@ -395,7 +416,7 @@ static void window_load(Window *w) {
 
   s_hint = make_layer(root, GRect(4, h - 54, width - 8, 52), FONT_KEY_GOTHIC_14, GTextAlignmentCenter);
   text_layer_set_text_color(s_hint, PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite));
-  text_layer_set_text(s_hint, "Up: mode\nMiddle: take photo\nDown: preview");
+  text_layer_set_text(s_hint, "Up: mode\nMiddle: take photo\nDown: toggle preview");
 
   s_viewfinder = layer_create(b);
   layer_set_update_proc(s_viewfinder, viewfinder_update);
@@ -408,6 +429,8 @@ static void window_unload(Window *w) {
   connection_service_unsubscribe();
   app_message_deregister_callbacks();
   cancel_timer(&s_frame_timer);
+  cancel_timer(&s_frame_timeout);
+  cancel_timer(&s_camera_timer);
   cancel_timer(&s_tick_timer);
   cancel_timer(&s_status_timer);
   finish_shoot();

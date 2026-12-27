@@ -1,6 +1,7 @@
 package com.jojo.pebbleshutter
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Rect
 import kotlin.math.ceil
 
@@ -25,29 +26,43 @@ class Store(context: Context) {
     val previewEnabled: Boolean
         get() = isSetUp && previewRecipient != null && prefs.getString("cropPackage", null) == cameraPackage
 
-    fun savePreviewCrop(pkg: String, recipient: String, portrait: Boolean, crop: Crop) {
+    private fun savedCrops() = prefs.getStringSet("previewLayouts", null).orEmpty().mapNotNull(SavedCrop::decode)
+
+    val previewLayoutCount: Int get() = savedCrops().size
+
+    internal fun savePreviewCrop(pkg: String, recipient: String, layout: PreviewLayout, crop: Crop) {
         if (!isSetUp || cameraPackage != pkg) return
-        prefs.edit().putString("cropPackage", pkg).putString("previewRecipient", recipient)
-            .putBoolean("portrait", portrait)
-            .putFloat("left", crop.left).putFloat("top", crop.top)
-            .putFloat("right", crop.right).putFloat("bottom", crop.bottom).apply()
+        // A new companion must not inherit consent for other previously calibrated layouts.
+        val existing = if (previewEnabled && recipient == previewRecipient) savedCrops() else emptyList()
+        val updated = existing.filterNot { it.layout == layout } + SavedCrop(layout, crop)
+        prefs.edit().removeLegacyCrop().putString("cropPackage", pkg).putString("previewRecipient", recipient)
+            .putStringSet("previewLayouts", updated.map { it.encode() }.toSet()).apply()
     }
 
-    fun previewCrop(width: Int, height: Int): Rect? {
-        if (!previewEnabled || width <= 0 || height <= 0 ||
-            (height >= width) != prefs.getBoolean("portrait", false)) return null
+    internal fun previewCrop(layout: PreviewLayout): Rect? {
+        val (width, height) = layout
+        if (!previewEnabled || width <= 0 || height <= 0) return null
+        val crop = if (prefs.contains("previewLayouts")) {
+            layout.resolveCrop(savedCrops()) ?: return null
+        } else {
+            // v0.4 and earlier only saved the aspect direction. Keep that permission unchanged.
+            if (!prefs.contains("portrait") || (height >= width) != prefs.getBoolean("portrait", false)) return null
+            Crop(prefs.getFloat("left", 0f), prefs.getFloat("top", 0f),
+                prefs.getFloat("right", 0f), prefs.getFloat("bottom", 0f))
+        }
         // Round outward so no part of the confirmed rectangle is trimmed.
         return Rect(
-            (prefs.getFloat("left", 0f) * width).toInt(),
-            (prefs.getFloat("top", 0f) * height).toInt(),
-            ceil(prefs.getFloat("right", 0f) * width).toInt(),
-            ceil(prefs.getFloat("bottom", 0f) * height).toInt()
+            (crop.left * width).toInt(), (crop.top * height).toInt(),
+            ceil(crop.right * width).toInt(), ceil(crop.bottom * height).toInt()
         ).takeIf { !it.isEmpty && it.left >= 0 && it.top >= 0 && it.right <= width && it.bottom <= height }
     }
 
+    private fun SharedPreferences.Editor.removeLegacyCrop() =
+        remove("portrait").remove("left").remove("top").remove("right").remove("bottom")
+
     fun forgetPreview(resetColor: Boolean = true) {
-        val edit = prefs.edit().remove("cropPackage").remove("portrait").remove("previewRecipient")
-            .remove("left").remove("top").remove("right").remove("bottom")
+        val edit = prefs.edit().removeLegacyCrop().remove("cropPackage")
+            .remove("previewLayouts").remove("previewRecipient")
         if (resetColor) edit.remove("previewColor")
         edit.apply()
     }

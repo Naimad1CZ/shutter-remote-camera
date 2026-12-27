@@ -12,7 +12,7 @@ import android.view.View
 import kotlin.math.abs
 
 /** Fit the entire screenshot on screen. Drag a side or corner to resize, or the inside to move. */
-class CropView(context: Context, private val image: Bitmap) : View(context) {
+class CropView(context: Context, private val image: Bitmap, suggestion: Crop) : View(context) {
     private val dp = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val frame = RectF()
@@ -21,7 +21,7 @@ class CropView(context: Context, private val image: Bitmap) : View(context) {
     private var vertical = 0
     private var lastX = 0f
     private var lastY = 0f
-    var crop = detectCrop(image.width, image.height, image::getPixel)
+    var crop = suggestion
         private set
 
     fun reset() {

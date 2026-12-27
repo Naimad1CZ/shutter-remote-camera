@@ -14,6 +14,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlin.math.roundToInt
 
 /** A single, explicitly requested setup screenshot. Never put it in saved state, files or Recents. */
@@ -23,7 +25,8 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
     private var session = 0
     private var camera: String? = null
     private var expiresAt = 0L
-    private var pending: Bitmap? = null
+    private data class Calibration(val image: Bitmap, val layout: PreviewLayout, val suggestion: Crop)
+    private var pending: Calibration? = null
     private var dialog: Dialog? = null
     private var error: String? = null
 
@@ -44,7 +47,12 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
                 fail("Check the service and saved camera, then try again.")
                 return@postDelayed
             }
-            service.captureCamera(pkg) { bitmap, reason ->
+            val window = service.cameraWindow(pkg)
+            if (window == null) {
+                fail(OPEN_CAMERA)
+                return@postDelayed
+            }
+            service.captureCamera(pkg, window) { bitmap, reason ->
                 if (session != id) {
                     bitmap?.recycle()
                     return@captureCamera
@@ -53,12 +61,21 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
                     fail(reason ?: "Could not capture the camera preview.")
                     return@captureCamera
                 }
-                // Keep only an editor-sized copy until the user returns.
-                val scale = minOf(1f, 960f / maxOf(bitmap.width, bitmap.height))
-                pending = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
-                    (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
-                if (pending !== bitmap) bitmap.recycle()
-                if (resumed) showPending() else toast("Return to Shutter Remote to check the red rectangle.")
+                Dispatchers.Default.asExecutor().execute {
+                    // Scaling first can erase a one-pixel black separator between the scene and controls.
+                    val layout = PreviewLayout(bitmap.width, bitmap.height, window.rotation)
+                    val suggestion = detectCrop(bitmap.width, bitmap.height, bitmap::getPixel)
+                    val scale = minOf(1f, 960f / maxOf(bitmap.width, bitmap.height))
+                    val image = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                        (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
+                    if (image !== bitmap) bitmap.recycle()
+                    activity.runOnUiThread {
+                        if (session != id) image.recycle() else {
+                            pending = Calibration(image, layout, suggestion)
+                            if (resumed) showPending() else toast("Return to Shutter Remote to check the red rectangle.")
+                        }
+                    }
+                }
             }
         }, 4_000)
     }
@@ -82,7 +99,7 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
         dialog?.setOnDismissListener(null)
         dialog?.dismiss()
         dialog = null
-        pending?.recycle()
+        pending?.image?.recycle()
         pending = null
         camera = null
         error = null
@@ -99,7 +116,7 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
     }
 
     private fun showPending() {
-        val image = pending ?: return
+        val (image, layout, suggestion) = pending ?: return
         val pkg = camera ?: return
         if (dialog != null) return
         if (pkg != store.cameraPackage || !store.isSetUp) {
@@ -107,7 +124,7 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
             return
         }
         val recipient = previewRecipient(activity)
-        val editor = CropView(activity, image)
+        val editor = CropView(activity, image, suggestion)
         val screen = Dialog(activity, android.R.style.Theme_Material_NoActionBar)
         screen.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val content = LinearLayout(activity).apply {
@@ -122,10 +139,10 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
             setTextColor(Color.WHITE)
             setPadding(pad, pad / 2, pad, pad / 2)
         }
-        content.addView(hint("Drag the red edges to include the whole viewfinder. Keep all four corners of the scene inside. If the scene is black or missing, cancel."))
+        content.addView(hint("Drag the red edges around the full viewfinder. Cancel if the scene is missing."))
         content.addView(editor, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         content.addView(hint(if (recipient == null) "Install a supported Pebble phone app and repeat setup to enable preview."
-            else "Saving allows cropped previews from $pkg to be sent to your watch via $recipient."))
+            else "Share this crop (${layout.width} × ${layout.height}) and its rotated versions from $pkg with your watch via $recipient."))
         val actions = LinearLayout(activity)
         fun action(text: String, enabled: Boolean = true, click: () -> Unit) {
             actions.addView(Button(activity).apply {
@@ -142,7 +159,7 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
                 !store.isSetUp || pkg != store.cameraPackage) {
                 fail("Camera or Pebble app changed. Please repeat setup.")
             } else {
-                store.savePreviewCrop(pkg, recipient, image.height >= image.width, editor.crop)
+                store.savePreviewCrop(pkg, recipient, layout, editor.crop)
                 clear()
                 onChanged()
             }

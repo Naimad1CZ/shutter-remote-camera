@@ -165,7 +165,7 @@ class MainActivity : Activity() {
         }
         val card = card(4, "Watch preview (optional)", privacy)
         if (Build.VERSION.SDK_INT < 30) return card
-        card.addView(label("Setup takes one screenshot in memory. After saving the crop, press Down on your Pebble to start or stop receiving that area. Keep the same phone orientation. Screenshots are never saved to storage.", 14f, grey), margins(8))
+        card.addView(label("After saving the crop, press Down on your Pebble to toggle preview. Screenshots stay in memory and are never saved.", 14f, grey), margins(8))
         previewStatus = label("", 14f, Color.WHITE, bold = true)
         card.addView(previewStatus, margins(12))
         fun option(title: String) = RadioButton(this).apply {
@@ -183,7 +183,8 @@ class MainActivity : Activity() {
             addView(mono)
         }, margins(8))
         card.addView(label("Monochrome watches always receive black and white.", 14f, grey), margins(8))
-        card.addView(label("Point the camera at a bright scene. Keep it open for 4 seconds, then return here to check the red rectangle.", 14f, grey), margins(8))
+        card.addView(label("The crop rotates with the display. If the controls move or you use another screen, repeat setup in that layout to save a separate crop.", 14f, grey), margins(8))
+        card.addView(label("Point at a bright scene. Hold the phone in the desired orientation for 4 seconds, then return here to check the red rectangle.", 14f, grey), margins(8))
         card.addView(button("Open camera and capture preview", primary = true) {
             withService {
                 val pkg = store.cameraPackage
@@ -213,8 +214,15 @@ class MainActivity : Activity() {
             val enabled = store.previewEnabled
             setBadge(badges[3], 4, enabled)
             previewForget.visibility = if (enabled) View.VISIBLE else View.GONE
-            previewStatus.text = if (enabled) "Preview enabled via ${store.previewRecipient}"
-                else "Preview off · ${store.cameraPackage ?: "Set up the shutter first"}"
+            previewStatus.text = if (enabled) {
+                val count = store.previewLayoutCount
+                val layouts = when (count) {
+                    0 -> "Repeat setup once to enable rotation."
+                    1 -> "1 layout saved"
+                    else -> "$count layouts saved"
+                }
+                "Preview enabled via ${store.previewRecipient}\n$layouts"
+            } else "Preview off · ${store.cameraPackage ?: "Set up the shutter first"}"
             (if (store.previewColor) color else mono).isChecked = true
         }
         status.text = when {

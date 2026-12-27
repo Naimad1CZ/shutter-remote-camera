@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.OrientationEventListener
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -68,6 +70,36 @@ class ShutterService : AccessibilityService() {
     private lateinit var store: Store
     private var learningUntil = 0L
     private var overlay: View? = null
+    internal var nextCaptureAt = 0L
+
+    // Some cameras lock the display in portrait even when the phone is held sideways.
+    // Listen only while frames are being requested, including a short gap for Bluetooth.
+    private var orientation: OrientationEventListener? = null
+    internal var deviceTurn: Int? = null
+        private set
+    private val orientationTimeout = Runnable { stopOrientation() }
+
+    internal fun trackOrientation() {
+        if (orientation == null) {
+            val listener = object : OrientationEventListener(this, SensorManager.SENSOR_DELAY_UI) {
+                override fun onOrientationChanged(angle: Int) {
+                    if (orientation === this) deviceTurn = deviceQuarterTurn(angle, deviceTurn)
+                }
+            }
+            if (!listener.canDetectOrientation()) return
+            orientation = listener
+            listener.enable()
+        }
+        main.removeCallbacks(orientationTimeout)
+        main.postDelayed(orientationTimeout, 4_000)
+    }
+
+    private fun stopOrientation() {
+        main.removeCallbacks(orientationTimeout)
+        orientation?.disable()
+        orientation = null
+        deviceTurn = null
+    }
 
     override fun onServiceConnected() {
         instance = this
@@ -77,12 +109,14 @@ class ShutterService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         instance = null
+        stopOrientation()
         log("Service turned off")
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         instance = null
+        stopOrientation()
         removeOverlay()
         super.onDestroy()
     }

@@ -1,0 +1,61 @@
+package com.jojo.pebbleshutter
+
+fun main() {
+    val portrait = PreviewLayout(1080, 2400, 0)
+    val left = PreviewLayout(2400, 1080, 1)
+    val inverted = PreviewLayout(1080, 2400, 2)
+    val right = PreviewLayout(2400, 1080, 3)
+    val layouts = listOf(portrait, left, inverted, right)
+    val crops = listOf(
+        Crop(0.125f, 0.25f, 0.75f, 0.625f),
+        Crop(0.25f, 0.25f, 0.625f, 0.875f),
+        Crop(0.25f, 0.375f, 0.875f, 0.75f),
+        Crop(0.375f, 0.125f, 0.75f, 0.75f)
+    )
+    // Check an asymmetric manual crop from every possible starting orientation.
+    for ((index, layout) in layouts.withIndex()) {
+        val saved = SavedCrop(layout, crops[index])
+        check(SavedCrop.decode(saved.encode()) == saved)
+        for ((target, current) in layouts.withIndex()) {
+            check(current.resolveCrop(listOf(saved)) == crops[target])
+        }
+    }
+    check(SavedCrop.decode("bad") == null)
+    check(SavedCrop.decode("1080,2400,0,0,NaN,1,1") == null)
+    check(SavedCrop.decode("1080,2400,0,0.8,0.1,0.7,0.8") == null)
+    val saved = listOf(SavedCrop(portrait, crops[0]))
+    val unfolded = PreviewLayout(1768, 2208, 0)
+    check(unfolded.resolveCrop(saved) == null)
+    check(left.copy(width = 2380).resolveCrop(saved) == crops[1])
+    check(left.copy(rotation = 0).resolveCrop(saved) == null)
+    val landscapeOverride = Crop(left = 0.05f, right = 0.8f)
+    val calibrated = saved + SavedCrop(left, landscapeOverride) + SavedCrop(unfolded, Crop())
+    check(left.resolveCrop(calibrated) == landscapeOverride)
+    check(left.copy(width = 2380).resolveCrop(calibrated) == landscapeOverride)
+    check(portrait.resolveCrop(calibrated) == crops[0])
+    check(unfolded.resolveCrop(calibrated) == Crop())
+
+    check(deviceQuarterTurn(-1, null) == null)
+    check(deviceQuarterTurn(358, 3) == 0)
+    check(deviceQuarterTurn(42, 0) == 0)
+    check(deviceQuarterTurn(46, 1) == 1)
+    check(deviceQuarterTurn(-1, 2) == 2)
+    check(previewTurns(1, null) == 0)
+    for (rotation in 0..3) {
+        val physical = deviceQuarterTurn((360 - rotation * 90) % 360, null)
+        check(previewTurns(rotation, physical) == 0) // screenshot already upright
+        check(previewTurns(0, physical) == (4 - rotation) % 4) // portrait lock
+    }
+    val expected = listOf(
+        intArrayOf(1, 2, 3, 4, 5, 6), intArrayOf(4, 1, 5, 2, 6, 3),
+        intArrayOf(6, 5, 4, 3, 2, 1), intArrayOf(3, 6, 2, 5, 1, 4)
+    )
+    for (turns in 0..3) {
+        val pixels = rotatePreview(expected[0].copyOf(), 3, 2, turns)
+        check(pixels.contentEquals(expected[turns]))
+        val spec = PreviewCodec.frameSpec(3000, 4000, false, true, turns)
+        check(spec == if (turns % 2 == 0) PreviewCodec.FrameSpec(126, 168, false)
+            else PreviewCodec.FrameSpec(144, 108, false))
+    }
+    println("Preview layout, saved crop and rotation checks passed")
+}
