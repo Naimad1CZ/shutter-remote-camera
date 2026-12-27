@@ -59,6 +59,17 @@ static void mono_test(void) {
 }
 
 static void color_test(void) {
+#ifdef PBL_BW
+  // A tiny colour image could fit in memory but must still be rejected.
+  uint8_t color[22] = {42, 0, 1, 1, 1};
+  memset(color + 5, 0xff, 16);
+  assert(preview_decode(&frame, color, sizeof(color), 42) == PREVIEW_INVALID);
+  uint8_t oversized[27] = {42, 0, 0, 145, 1};
+  assert(preview_decode(&frame, oversized, 24, 42) == PREVIEW_INVALID);
+  oversized[3] = 1;
+  oversized[4] = 169;
+  assert(preview_decode(&frame, oversized, 27, 42) == PREVIEW_INVALID);
+#else
   uint8_t raw[5 + 16 + 7776] = {42, 0, 1, 108, 144};
   for (size_t i = 0; i < 16; i++) raw[5 + i] = 0xc0 + i;
   raw[21] = 0x12;
@@ -86,6 +97,7 @@ static void color_test(void) {
   assert(preview_pixel(&frame, 2) == 0xc1);
   raw[20] = 0; // transparent palette entry
   assert(preview_decode(&frame, raw, 23, 42) == PREVIEW_INVALID);
+#endif
 }
 
 static void run_test(void) {

@@ -20,7 +20,11 @@ typedef struct {
   uint8_t width, height;
   bool color;
   uint8_t palette[16];
+#ifdef PBL_BW
+  uint8_t packed[144 * 168 / 8]; // one bit per pixel on monochrome watches
+#else
   uint8_t packed[7776]; // 108 x 144 at four bits per pixel
+#endif
 } PreviewFrame;
 
 // A frame is valid only on PREVIEW_OK. A stale message leaves it untouched.

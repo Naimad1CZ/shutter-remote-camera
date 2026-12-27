@@ -7,6 +7,7 @@
 #define KEY_RESULT  2
 #define KEY_REQUEST 3
 #define KEY_FRAME   4
+#define KEY_DISPLAY_COLOR 5
 
 #define CMD_SHOOT   1
 #define CMD_PREVIEW 2
@@ -76,7 +77,10 @@ static AppMessageResult send_command(uint8_t command) {
   AppMessageResult result = app_message_outbox_begin(&iter);
   if (result != APP_MSG_OK) return result;
   dict_write_uint8(iter, KEY_COMMAND, command);
-  if (command == CMD_PREVIEW) dict_write_uint8(iter, KEY_REQUEST, s_token);
+  if (command == CMD_PREVIEW) {
+    dict_write_uint8(iter, KEY_REQUEST, s_token);
+    dict_write_uint8(iter, KEY_DISPLAY_COLOR, PBL_IF_COLOR_ELSE(1, 0));
+  }
   return app_message_outbox_send();
 }
 
@@ -297,7 +301,7 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
 
 static void inbox_dropped(AppMessageResult reason, void *ctx) {
   if (s_frame_pending && (reason & APP_MSG_BUFFER_OVERFLOW)) {
-    stop_preview("Frame too large. Try B&W");
+    stop_preview(PBL_IF_COLOR_ELSE("Frame too large. Try B&W", "Frame too large"));
   }
 }
 
@@ -307,7 +311,6 @@ static void connection_changed(bool connected) {
   if (s_waiting) fail("Phone disconnected");
 }
 
-// Emery's framebuffer is a rectangular array of opaque GColor8 bytes.
 // Fit the whole crop using nearest-neighbor sampling, without allocating a
 // second full-size image or drawing thousands of individual graphics primitives.
 static void draw_frame(GContext *ctx, PreviewBounds rect) {
@@ -316,11 +319,20 @@ static void draw_frame(GContext *ctx, PreviewBounds rect) {
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) return;
   int w = rect.width, h = rect.height;
+  // Include both endpoints when the countdown temporarily reduces the viewfinder.
+  int dx = w > 1 ? w - 1 : 1, dy = h > 1 ? h - 1 : 1;
   for (int y = 0; y < h; y++) {
     uint8_t *row = gbitmap_get_data_row_info(fb, rect.top + y).data;
-    int start = (y * s_frame.height / h) * s_frame.width;
+    int start = ((y * (s_frame.height - 1) + dy / 2) / dy) * s_frame.width;
     for (int x = 0; x < w; x++) {
-      row[rect.left + x] = preview_pixel(&s_frame, start + x * s_frame.width / w);
+      int index = start + (x * (s_frame.width - 1) + dx / 2) / dx;
+      int column = rect.left + x;
+#ifdef PBL_BW
+      // Pebble's 1-bit framebuffer is LSB first. The layer was cleared to black.
+      if (preview_pixel(&s_frame, index) == 0xff) row[column / 8] |= 1u << (column % 8);
+#else
+      row[column] = preview_pixel(&s_frame, index);
+#endif
     }
   }
   graphics_release_frame_buffer(ctx, fb);
@@ -349,7 +361,7 @@ static void viewfinder_update(Layer *layer, GContext *ctx) {
                        GRect(0, height / 2 - 12, width, 24), GTextOverflowModeWordWrap,
                        GTextAlignmentCenter, NULL);
   }
-  graphics_context_set_text_color(ctx, s_countdown ? GColorOrange : GColorWhite);
+  graphics_context_set_text_color(ctx, s_countdown ? PBL_IF_COLOR_ELSE(GColorOrange, GColorWhite) : GColorWhite);
   graphics_draw_text(ctx, show_status ? status : text_layer_get_text(s_big),
                      fonts_get_system_font(show_status ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_24_BOLD),
                      GRect(0, height - footer, width, footer), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -374,15 +386,15 @@ static void window_load(Window *w) {
 
   window_set_background_color(w, GColorBlack);
 
-  s_title = make_layer(root, GRect(0, 6, width, 30), FONT_KEY_GOTHIC_24_BOLD, GTextAlignmentCenter);
-  text_layer_set_text_color(s_title, GColorOrange);
+  s_title = make_layer(root, GRect(0, PBL_IF_BW_ELSE(0, 6), width, 30), PBL_IF_BW_ELSE(FONT_KEY_GOTHIC_18_BOLD, FONT_KEY_GOTHIC_24_BOLD), GTextAlignmentCenter);
+  text_layer_set_text_color(s_title, PBL_IF_COLOR_ELSE(GColorOrange, GColorWhite));
   text_layer_set_text(s_title, "Shutter Remote");
 
-  s_big = make_layer(root, GRect(0, h / 2 - 46, width, 52), FONT_KEY_GOTHIC_28_BOLD, GTextAlignmentCenter);
-  s_status = make_layer(root, GRect(8, h / 2 + 8, width - 16, 46), FONT_KEY_GOTHIC_18, GTextAlignmentCenter);
+  s_big = make_layer(root, GRect(0, PBL_IF_BW_ELSE(22, h / 2 - 46), width, 52), FONT_KEY_GOTHIC_28_BOLD, GTextAlignmentCenter);
+  s_status = make_layer(root, GRect(4, PBL_IF_BW_ELSE(73, h / 2 + 8), width - 8, 41), FONT_KEY_GOTHIC_18, GTextAlignmentCenter);
 
   s_hint = make_layer(root, GRect(4, h - 54, width - 8, 52), FONT_KEY_GOTHIC_14, GTextAlignmentCenter);
-  text_layer_set_text_color(s_hint, GColorLightGray);
+  text_layer_set_text_color(s_hint, PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite));
   text_layer_set_text(s_hint, "Up: mode\nMiddle: take photo\nDown: preview");
 
   s_viewfinder = layer_create(b);
@@ -413,7 +425,8 @@ int main(void) {
   app_message_register_inbox_received(inbox_received);
   app_message_register_inbox_dropped(inbox_dropped);
   app_message_register_outbox_failed(outbox_failed);
-  s_large_inbox = app_message_open(8192, 64) == APP_MSG_OK;
+  // Reserve only one native-size 1-bit frame plus headers on smaller watches.
+  s_large_inbox = app_message_open(PBL_IF_COLOR_ELSE(8192, 3072), 64) == APP_MSG_OK;
   if (!s_large_inbox) app_message_open(64, 64); // Preserve shutter-only operation.
 
   s_window = window_create();

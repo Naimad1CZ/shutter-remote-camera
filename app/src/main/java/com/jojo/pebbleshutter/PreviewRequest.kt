@@ -24,7 +24,7 @@ private const val UNSUPPORTED = 5
 private const val RETRY = 6
 
 /** The watch asks once for each frame. Nothing runs between requests. */
-internal suspend fun previewFrame(context: Context, token: Byte): ByteArray {
+internal suspend fun previewFrame(context: Context, token: Byte, displayColor: Boolean): ByteArray {
     fun error(status: Int) = byteArrayOf(token, status.toByte())
     if (Build.VERSION.SDK_INT < 30) return error(UNSUPPORTED)
     val service = ShutterService.instance ?: return error(SERVICE_OFF)
@@ -51,8 +51,8 @@ internal suspend fun previewFrame(context: Context, token: Byte): ByteArray {
     val crop = store.previewCrop(width, height)
     val frame = try {
         if (crop == null) return error(NEED_SETUP)
-        val color = store.previewColor
-        withContext(Dispatchers.Default) { encodeFrame(image, crop, color, token) }
+        val spec = PreviewCodec.frameSpec(crop.width(), crop.height(), displayColor, store.previewColor)
+        withContext(Dispatchers.Default) { encodeFrame(image, crop, spec, token) }
     } finally {
         image.recycle()
     }
@@ -63,8 +63,8 @@ internal suspend fun previewFrame(context: Context, token: Byte): ByteArray {
     return frame
 }
 
-private fun encodeFrame(image: Bitmap, crop: Rect, color: Boolean, token: Byte): ByteArray {
-    val (width, height) = PreviewCodec.size(crop.width(), crop.height(), color)
+private fun encodeFrame(image: Bitmap, crop: Rect, spec: PreviewCodec.FrameSpec, token: Byte): ByteArray {
+    val (width, height, color) = spec
     val scaled = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val pixels = IntArray(width * height)
     try {

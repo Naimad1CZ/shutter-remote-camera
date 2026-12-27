@@ -50,6 +50,9 @@ PreviewStatus preview_decode(PreviewFrame *frame, const uint8_t *data, size_t si
   bool compressed = data[2] & 2;
   uint8_t width = data[3], height = data[4];
   if (!width || !height || width > 192 || height > 192) return PREVIEW_INVALID;
+#ifdef PBL_BW
+  if (color || width > 144 || height > 168) return PREVIEW_INVALID;
+#endif
   size_t pixels = width * height;
   size_t bytes = color ? (pixels + 1) / 2 : (pixels + 7) / 8;
   if (bytes > sizeof(frame->packed)) return PREVIEW_INVALID;

@@ -11,12 +11,13 @@ class Store(context: Context) {
     var cameraPackage: String?
         get() = prefs.getString("pkg", null)
         set(v) {
-            if (v != cameraPackage) forgetPreview()
+            // The crop and consent belong to a camera. The display preference does not.
+            if (v != cameraPackage) forgetPreview(resetColor = false)
             prefs.edit().putString("pkg", v).apply()
         }
 
     var previewColor: Boolean
-        get() = prefs.getBoolean("previewColor", false)
+        get() = prefs.getBoolean("previewColor", true)
         set(v) = prefs.edit().putBoolean("previewColor", v).apply()
 
     val previewRecipient: String? get() = prefs.getString("previewRecipient", null)
@@ -44,9 +45,11 @@ class Store(context: Context) {
         ).takeIf { !it.isEmpty && it.left >= 0 && it.top >= 0 && it.right <= width && it.bottom <= height }
     }
 
-    fun forgetPreview() {
-        prefs.edit().remove("cropPackage").remove("portrait").remove("previewColor").remove("previewRecipient")
-            .remove("left").remove("top").remove("right").remove("bottom").apply()
+    fun forgetPreview(resetColor: Boolean = true) {
+        val edit = prefs.edit().remove("cropPackage").remove("portrait").remove("previewRecipient")
+            .remove("left").remove("top").remove("right").remove("bottom")
+        if (resetColor) edit.remove("previewColor")
+        edit.apply()
     }
 
     var viewId: String?

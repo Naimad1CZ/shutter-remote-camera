@@ -6,11 +6,13 @@ trap 'rm -rf "$tmp"' EXIT
 
 for test in preview_test preview_interop; do
     cc -std=c11 -Wall -Wextra -Werror "tests/$test.c" watch/src/c/preview.c -o "$tmp/$test"
+    cc -std=c11 -Wall -Wextra -Werror -DPBL_BW "tests/$test.c" watch/src/c/preview.c -o "$tmp/${test}_bw"
 done
 "$tmp/preview_test"
+"$tmp/preview_test_bw"
 
 src=app/src/main/java/com/jojo/pebbleshutter
 kotlinc "$src/Crop.kt" "$src/PreviewCodec.kt" tests/CropTest.kt tests/PreviewCodecTest.kt \
     -include-runtime -d "$tmp/tests.jar"
 java -cp "$tmp/tests.jar" com.jojo.pebbleshutter.CropTestKt
-java -cp "$tmp/tests.jar" com.jojo.pebbleshutter.PreviewCodecTestKt "$tmp/preview_interop"
+java -cp "$tmp/tests.jar" com.jojo.pebbleshutter.PreviewCodecTestKt "$tmp/preview_interop" "$tmp/preview_interop_bw"

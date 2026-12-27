@@ -8,13 +8,19 @@ import kotlin.math.roundToInt
 internal object PreviewCodec {
     private val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 
-    // Bound the *uncompressed* message, including palette and dictionary overhead, to <8 KiB.
-    fun size(width: Int, height: Int, color: Boolean): Pair<Int, Int> {
+    data class FrameSpec(val width: Int, val height: Int, val color: Boolean)
+
+    // Choose the format for this request only. A 144×168 mono display has a 3 KiB inbox.
+    fun frameSpec(width: Int, height: Int, displayColor: Boolean, preferColor: Boolean): FrameSpec {
         require(width > 0 && height > 0)
-        val long = if (color) 144 else 192
-        val short = if (color) 108 else 144
-        val scale = min(long.toDouble() / max(width, height), short.toDouble() / min(width, height))
-        return Pair(max(1, (width * scale).roundToInt()), max(1, (height * scale).roundToInt()))
+        val color = displayColor && preferColor
+        val (maxWidth, maxHeight) = when {
+            !displayColor -> 144 to 168
+            color -> if (width > height) 144 to 108 else 108 to 144
+            else -> if (width > height) 192 to 144 else 144 to 192
+        }
+        val scale = min(maxWidth.toDouble() / width, maxHeight.toDouble() / height)
+        return FrameSpec(max(1, (width * scale).roundToInt()), max(1, (height * scale).roundToInt()), color)
     }
 
     fun encode(token: Byte, pixels: IntArray, width: Int, height: Int, color: Boolean): ByteArray {

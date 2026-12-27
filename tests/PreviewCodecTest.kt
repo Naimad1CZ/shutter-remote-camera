@@ -11,12 +11,13 @@ private fun rgb(code: Int): Int {
 }
 
 fun main(args: Array<String>) {
-    val decoder = args.single()
+    val (colorWatchDecoder, monoWatchDecoder) = args
     val random = Random(42)
     var token = 255
 
     fun roundTrip(
-        name: String, color: Boolean, w: Int, h: Int, pixels: IntArray, rle: Boolean? = null
+        name: String, color: Boolean, w: Int, h: Int, pixels: IntArray, rle: Boolean? = null,
+        monoWatch: Boolean = false
     ): ByteArray {
         val id = token++.toByte() // Exercise 255 to 0 wraparound.
         val data = PreviewCodec.encode(id, pixels, w, h, color)
@@ -24,8 +25,9 @@ fun main(args: Array<String>) {
         check(data[0] == id && data[1].toInt() == 0)
         check((flags and 1 != 0) == color)
         check(data[3] == w.toByte() && data[4] == h.toByte())
-        check(data.size + 8 <= 8192) // One dictionary entry, including tuple overhead.
+        check(data.size + 8 <= (if (monoWatch) 3072 else 8192)) // One dictionary entry, including tuple overhead.
         if (rle != null) check((flags and 2 != 0) == rle)
+        val decoder = if (monoWatch) monoWatchDecoder else colorWatchDecoder
         val process = ProcessBuilder(decoder).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         process.outputStream.use { it.write(data) }
         val decoded = process.inputStream.use { it.readBytes() }
@@ -35,11 +37,28 @@ fun main(args: Array<String>) {
         return decoded
     }
 
+    // A mono watch must get a 1-bit frame even when the colour option is selected.
+    // Send an incompressible, maximum-size frame through the smaller watch decoder.
+    for (preference in listOf(true, false)) {
+        fun mono(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, displayColor = false, preferColor = preference)
+        check(mono(4000, 3000) == PreviewCodec.FrameSpec(144, 108, false))
+        check(mono(3000, 4000) == PreviewCodec.FrameSpec(126, 168, false))
+        val full = mono(1440, 1680)
+        check(full == PreviewCodec.FrameSpec(144, 168, false))
+        val expected = ByteArray(full.width * full.height) { if (random.nextBoolean()) -1 else -64 }
+        val pixels = IntArray(expected.size) { rgb(expected[it].toInt()) }
+        val decoded = roundTrip("mono watch, preferColor=$preference", full.color, full.width, full.height,
+            pixels, rle = false, monoWatch = true)
+        check(decoded.contentEquals(expected))
+    }
+
     for (color in listOf(false, true)) {
-        val (w, h) = PreviewCodec.size(3000, 4000, color)
+        fun emery(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, displayColor = true, preferColor = color)
+        val (w, h, actualColor) = emery(3000, 4000)
+        check(actualColor == color)
         check((w to h) == if (color) 108 to 144 else 144 to 192)
-        check(PreviewCodec.size(4000, 3000, color) == (h to w))
-        check(PreviewCodec.size(1, 2000, color) == (1 to h))
+        check(emery(4000, 3000) == PreviewCodec.FrameSpec(h, w, color))
+        check(emery(1, 2000) == PreviewCodec.FrameSpec(1, h, color))
         val solid = if (color) 0xf0 else 0xff
         val solidFrame = roundTrip("solid", color, w, h, IntArray(w * h) { rgb(solid) }, true)
         check(solidFrame.all { it == solid.toByte() })

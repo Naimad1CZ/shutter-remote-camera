@@ -173,13 +173,16 @@ class MainActivity : Activity() {
             text = title
             setTextColor(Color.WHITE)
         }
-        mono = option("Black & white · 1 bit (faster)")
-        color = option("Colour · 4 bit (16 colours)")
+        color = option("Colour when available · 16 colours")
+        mono = option("Always black & white · smaller frames")
+        // Refreshing or restoring the screen must not turn a default into a saved choice.
+        color.setOnClickListener { store.previewColor = true }
+        mono.setOnClickListener { store.previewColor = false }
         card.addView(RadioGroup(this).apply {
-            addView(mono)
             addView(color)
-            setOnCheckedChangeListener { _, id -> store.previewColor = id == color.id }
+            addView(mono)
         }, margins(8))
+        card.addView(label("Monochrome watches always receive black and white.", 14f, grey), margins(8))
         card.addView(label("Point the camera at a bright scene. Keep it open for 4 seconds, then return here to check the red rectangle.", 14f, grey), margins(8))
         card.addView(button("Open camera and capture preview", primary = true) {
             withService {

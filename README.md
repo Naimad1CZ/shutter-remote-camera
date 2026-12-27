@@ -2,7 +2,7 @@
 
 # Shutter Remote with camera preview
 
-Use a **Pebble Time 2** to frame a shot and press the shutter in your usual Android camera app. The camera app still takes, processes and saves the photo. The watch receives a small copy of the viewfinder for framing.
+Use a **Pebble Time 2**, **Pebble Classic or Steel**, **Pebble 2** or **Pebble 2 Duo** to frame a shot and press the shutter in your usual Android camera app. The camera app still takes, processes and saves the photo. The watch receives a small copy of the viewfinder for framing.
 
 This development branch adds optional preview to [Jojo's Shutter Remote](https://github.com/jojo-pebble/shutter-remote). Install both apps from this branch. The upstream 1.1 release only supports shutter control.
 
@@ -17,7 +17,11 @@ The development builds share the original Android package name and watch UUID. A
 
 ## Set up the viewfinder
 
-1. In step 4, choose **Black & white** or **Colour** and tap **Open camera and capture preview**. Point the phone at a bright, detailed scene and leave the camera open for four seconds.
+Step 4 defaults to **Colour when available**. The phone sends a 16-colour preview to Pebble Time 2 and a 1-bit preview to black-and-white watches. Switching watches leaves your preference unchanged. Choose **Always black & white** for smaller transfers on Time 2.
+
+If you used the previous preview build, it may have saved black and white when you opened the setup screen. Select **Colour when available** once to switch to automatic selection.
+
+1. In step 4, tap **Open camera and capture preview**. Point the phone at a bright, detailed scene and leave the camera open for four seconds.
 2. Return to Shutter Remote within two minutes. Check that the suggested red rectangle includes **all four corners of the scene**. Dark parts of the scene can be mistaken for camera controls. Drag edges or corners to resize it, drag inside it to move it, or tap **Full image** to start over. If the scene is black even though the controls are visible, cancel. Your camera may block capture.
 3. Check the camera and Pebble app package names, then tap **Save & enable**. Reopen the camera and keep the phone awake and unlocked. Use the same orientation and aspect ratio as during setup.
 4. Press **Down** on the watch. The whole selected area fits on the screen. Black bars at the sides or above and below preserve the framing. Each frame takes time to capture and transfer. Use the preview to compose a shot and allow for some delay.

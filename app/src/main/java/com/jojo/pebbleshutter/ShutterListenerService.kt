@@ -25,6 +25,7 @@ class ShutterListenerService : BasePebbleListenerService() {
         private const val KEY_RESULT = 2u
         private const val KEY_REQUEST = 3u
         private const val KEY_FRAME = 4u
+        private const val KEY_DISPLAY_COLOR = 5u
         private const val CMD_SHOOT = 1
         private const val CMD_PREVIEW = 2
         private const val RES_SERVICE_OFF = 4
@@ -50,10 +51,16 @@ class ShutterListenerService : BasePebbleListenerService() {
         when (number(KEY_COMMAND)) {
             CMD_PREVIEW -> {
                 val token = number(KEY_REQUEST)?.takeIf { it in 0..255 } ?: return ReceiveResult.Nack
+                // Only the original Time 2 preview build lacked the display flag.
+                val displayColor = if (KEY_DISPLAY_COLOR !in data) true else when (number(KEY_DISPLAY_COLOR)) {
+                    0 -> false
+                    1 -> true
+                    else -> return ReceiveResult.Nack
+                }
                 frames.remove(watch)?.cancel()
                 frames[watch] = coroutineScope.launch {
                     val bytes = try {
-                        previewFrame(applicationContext, token.toByte())
+                        previewFrame(applicationContext, token.toByte(), displayColor)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
