@@ -35,6 +35,7 @@ typedef struct {
 } PreviewBounds;
 
 // Largest centered rectangle that shows the entire frame, with square pixels.
+// A 1-bit frame is never enlarged. Repeating only some of its dots makes a visible grid.
 PreviewBounds preview_fit(const PreviewFrame *frame, int width, int height);
 
 // Packed pixels run continuously across rows, most significant bits first.

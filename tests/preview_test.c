@@ -6,6 +6,7 @@
 static PreviewFrame frame;
 
 static void fit_test(void) {
+  frame.color = true;
   frame.width = 108;
   frame.height = 144;
   PreviewBounds portrait = preview_fit(&frame, 200, 228);
@@ -31,9 +32,22 @@ static void fit_test(void) {
         assert(r.width == 200 || r.height == height);
         assert((r.width - 1) * w / r.width == w - 1);
         assert((r.height - 1) * h / r.height == h - 1);
+
+        // Every 1-bit dot is drawn exactly once, also when there's text below.
+        frame.color = false;
+        r = preview_fit(&frame, 200, height);
+        assert(r.width == w && r.height == h);
+        assert(r.left == (200 - w) / 2 && r.top == (height - h) / 2);
+        frame.color = true;
       }
     }
   }
+  // Too large to fit unscaled, such as below a full 1-bit picture on a small watch.
+  frame.color = false;
+  frame.width = 126;
+  frame.height = 168;
+  PreviewBounds small = preview_fit(&frame, 144, 136);
+  assert(small.width == 102 && small.height == 136);
 }
 
 static void mono_test(void) {

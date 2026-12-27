@@ -1,4 +1,5 @@
 // Shutter Remote: middle takes a photo, Up changes the timer, Down toggles the viewfinder.
+// Temporary, to compare both on a watch: hold Down to show text over the picture or below it.
 #include <pebble.h>
 #include "preview.h"
 
@@ -18,13 +19,16 @@
 #define RES_SERVICE_OFF 4
 
 #define PERSIST_MODE 1
+#define PERSIST_TEXT_OVER 2
 #define TIMER_SECONDS 3
 #define REPLY_TIMEOUT_MS 4000
 #define STATUS_SHOW_MS 3500
 #define FRAME_INTERVAL_MS 500
 #define PREVIEW_RETRY_MS 1000
 #define CAMERA_WAIT_MS 10000
-#define FRAME_TIMEOUT_MS 8000
+#define FRAME_TIMEOUT_MS 4000
+#define FRAME_RETRIES 2
+#define HOLD_MS 500
 
 static Window *s_window;
 static TextLayer *s_title;
@@ -45,6 +49,7 @@ static char s_big_buf[12];
 static PreviewFrame s_frame;
 static bool s_large_inbox;
 static bool s_preview;
+static bool s_text_over;
 static uint8_t s_token;
 static uint8_t s_retries;
 static AppTimer *s_frame_timer;
@@ -148,7 +153,7 @@ static void stop_preview(const char *error) {
 
 static void camera_timeout(void *data) {
   s_camera_timer = NULL;
-  stop_preview("Unlock and open camera");
+  stop_preview("Open the camera");
 }
 
 static void wait_for_camera(void) {
@@ -158,18 +163,21 @@ static void wait_for_camera(void) {
   // One deadline for the whole wait, even if a poll is still in flight.
   if (!s_camera_timer) s_camera_timer = app_timer_register(CAMERA_WAIT_MS, camera_timeout, NULL);
   if (s_camera_timer) next_frame(PREVIEW_RETRY_MS);
-  else stop_preview("Unlock and open camera");
+  else stop_preview("Open the camera");
 }
 
-static void retry_preview(void) {
-  // A transient busy reply can leave the last frame in place briefly.
-  if (++s_retries <= 2) next_frame(PREVIEW_RETRY_MS);
-  else stop_preview("Preview unavailable");
+// A lost message or a busy phone is usually over by the next request. Leave the
+// last frame in place meanwhile, and give up only after several failures in a row.
+static void retry_preview(uint32_t delay_ms, const char *error) {
+  cancel_timer(&s_frame_timer);
+  cancel_timer(&s_frame_timeout);
+  if (++s_retries <= FRAME_RETRIES) next_frame(delay_ms);
+  else stop_preview(error);
 }
 
 static void frame_timeout(void *data) {
   s_frame_timeout = NULL;
-  stop_preview("Preview timed out");
+  retry_preview(1, "Preview timed out");
 }
 
 // Keep updating during the countdown. The shutter itself takes priority.
@@ -183,7 +191,7 @@ static void request_frame(void *data) {
   s_token++;
   AppMessageResult result = send_command(CMD_PREVIEW);
   if (result == APP_MSG_BUSY) {
-    retry_preview();
+    retry_preview(PREVIEW_RETRY_MS, "Preview unavailable");
   } else if (result != APP_MSG_OK) {
     stop_preview("Phone disconnected");
   } else {
@@ -207,10 +215,10 @@ static void receive_frame(const Tuple *tuple) {
       layer_mark_dirty(s_viewfinder);
       if (!s_frame_timer) next_frame(1); // The interval elapsed during transfer.
       break;
-    case PREVIEW_RETRY: retry_preview(); break;
+    case PREVIEW_RETRY: retry_preview(PREVIEW_RETRY_MS, "Preview unavailable"); break;
     case PREVIEW_SETUP: stop_preview("Set up preview on phone"); break;
     case PREVIEW_NO_CAMERA: wait_for_camera(); break;
-    case PREVIEW_BLOCKED: stop_preview("Cannot capture preview"); break;
+    case PREVIEW_BLOCKED: retry_preview(PREVIEW_RETRY_MS, "Cannot capture preview"); break;
     case PREVIEW_SERVICE_OFF: stop_preview("Turn on phone service"); break;
     case PREVIEW_UNSUPPORTED: stop_preview("Preview needs Android 11+"); break;
     default: stop_preview("Invalid preview"); break;
@@ -232,6 +240,13 @@ static void down_click(ClickRecognizerRef rec, void *ctx) {
   if (!s_countdown) set_status("", false);
   layer_set_hidden(s_viewfinder, false);
   request_frame(NULL);
+}
+
+static void down_hold(ClickRecognizerRef rec, void *ctx) {
+  if (s_countdown || s_waiting) return;
+  s_text_over = !s_text_over;
+  persist_write_bool(PERSIST_TEXT_OVER, s_text_over);
+  set_status(s_text_over ? "Text over picture" : "Text below picture", true);
 }
 
 static void tick_vibe(void) {
@@ -285,6 +300,7 @@ static void click_config(void *ctx) {
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
   window_single_click_subscribe(BUTTON_ID_UP, up_click);
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click);
+  window_long_click_subscribe(BUTTON_ID_DOWN, HOLD_MS, down_hold, NULL);
 }
 
 static void inbox_received(DictionaryIterator *iter, void *ctx) {
@@ -314,15 +330,18 @@ static void inbox_received(DictionaryIterator *iter, void *ctx) {
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *ctx) {
   Tuple *request = dict_find(iter, KEY_REQUEST);
   if (request) {
-    if (s_frame_timeout && request->value->uint8 == s_token) stop_preview("Preview failed");
+    if (s_frame_timeout && request->value->uint8 == s_token) retry_preview(PREVIEW_RETRY_MS, "Preview failed");
   } else if (s_waiting && !s_shoot_retry) {
     fail("Phone disconnected");
   }
 }
 
 static void inbox_dropped(AppMessageResult reason, void *ctx) {
-  if (s_frame_timeout && (reason & APP_MSG_BUFFER_OVERFLOW)) {
+  if (!s_frame_timeout) return;
+  if (reason & APP_MSG_BUFFER_OVERFLOW) {
     stop_preview(PBL_IF_COLOR_ELSE("Frame too large. Try B&W", "Frame too large"));
+  } else {
+    retry_preview(PREVIEW_RETRY_MS, "Preview unavailable");
   }
 }
 
@@ -332,7 +351,7 @@ static void connection_changed(bool connected) {
   if (s_waiting) fail("Phone disconnected");
 }
 
-// Fit the whole crop using nearest-neighbor sampling, without allocating a
+// Draw the whole crop using nearest-neighbor sampling, without allocating a
 // second full-size image or drawing thousands of individual graphics primitives.
 static void draw_frame(GContext *ctx, PreviewBounds rect) {
   GPoint origin = layer_get_frame(window_get_root_layer(s_window)).origin;
@@ -365,17 +384,25 @@ static void viewfinder_update(Layer *layer, GContext *ctx) {
   const int footer = 32;
   const char *status = text_layer_get_text(s_status);
   bool show_status = !s_countdown && status && *status;
+  const char *text = show_status ? status : text_layer_get_text(s_big);
+  GFont font = fonts_get_system_font(show_status ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_24_BOLD);
+  GRect text_box = GRect(0, height - footer, width, footer);
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, b, 0, GCornerNone);
   if (s_frame.width) {
     PreviewBounds rect = preview_fit(&s_frame, width, height);
-    // Keep all four edges visible. Use the existing black bar for transient text
-    // when it fits, otherwise temporarily fit the entire image above the text.
-    if ((s_countdown || show_status) && rect.top + rect.height > height - footer) {
-      rect = preview_fit(&s_frame, width, height - footer);
-    }
+    // Use the existing black bar for transient text when it fits. Otherwise either
+    // fit the entire image above the text, or cover just the part behind the text.
+    bool show_text = s_countdown || show_status;
+    bool covered = show_text && rect.top + rect.height > height - footer;
+    if (covered && !s_text_over) rect = preview_fit(&s_frame, width, height - footer);
     draw_frame(ctx, rect);
-    if (!s_countdown && !show_status) return;
+    if (!show_text) return;
+    if (covered && s_text_over) {
+      int w = graphics_text_layout_get_content_size(text, font, text_box, GTextOverflowModeTrailingEllipsis,
+                                                    GTextAlignmentCenter).w + 16;
+      graphics_fill_rect(ctx, GRect((width - w) / 2, height - footer, w, footer), 6, GCornersTop);
+    }
   } else {
     graphics_context_set_text_color(ctx, GColorWhite);
     graphics_draw_text(ctx, "Waiting for camera", fonts_get_system_font(FONT_KEY_GOTHIC_18),
@@ -383,9 +410,7 @@ static void viewfinder_update(Layer *layer, GContext *ctx) {
                        GTextAlignmentCenter, NULL);
   }
   graphics_context_set_text_color(ctx, s_countdown ? PBL_IF_COLOR_ELSE(GColorOrange, GColorWhite) : GColorWhite);
-  graphics_draw_text(ctx, show_status ? status : text_layer_get_text(s_big),
-                     fonts_get_system_font(show_status ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(0, height - footer, width, footer), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, text, font, text_box, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
 static TextLayer *make_layer(Layer *root, GRect r, const char *font, GTextAlignment align) {
@@ -443,6 +468,7 @@ static void window_unload(Window *w) {
 
 int main(void) {
   if (persist_exists(PERSIST_MODE)) s_mode = persist_read_int(PERSIST_MODE) ? 1 : 0;
+  s_text_over = persist_read_bool(PERSIST_TEXT_OVER);
   s_token = (uint8_t)time(NULL);
 
   app_message_register_inbox_received(inbox_received);

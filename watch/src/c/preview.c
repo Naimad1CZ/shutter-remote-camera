@@ -4,7 +4,10 @@
 PreviewBounds preview_fit(const PreviewFrame *frame, int width, int height) {
   if (!frame->width || !frame->height || width <= 0 || height <= 0) return (PreviewBounds){0};
   int w = width, h = height;
-  if (width * frame->height > height * frame->width) {
+  if (!frame->color && frame->width <= width && frame->height <= height) {
+    w = frame->width;
+    h = frame->height;
+  } else if (width * frame->height > height * frame->width) {
     w = (height * frame->width + frame->height / 2) / frame->height;
     if (!w) w = 1;
   } else {
