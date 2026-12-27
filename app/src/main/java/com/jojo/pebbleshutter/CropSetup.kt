@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -18,12 +19,19 @@ import kotlinx.coroutines.asExecutor
 import kotlin.math.roundToInt
 
 internal const val SETUP_DELAY_SECONDS = 4
+internal const val PREVIEW_TEST_SECONDS = 12
 private const val REVIEW_BACKGROUND_MS = 120_000L
 
-internal enum class SetupAction(val testPhoto: Boolean, val screenshot: Boolean) {
+internal enum class SetupAction(
+    val testPhoto: Boolean,
+    val screenshot: Boolean,
+    val delaySeconds: Int = SETUP_DELAY_SECONDS
+) {
     TEST_ONLY(true, false),
     TEST_AND_PREVIEW(true, true),
-    PREVIEW_ONLY(false, true)
+    PREVIEW_ONLY(false, true),
+    TEST_PREVIEW(false, true, PREVIEW_TEST_SECONDS),
+    LAYOUT(false, true, PREVIEW_TEST_SECONDS)
 }
 
 /** A single user-initiated test or calibration. Never persist the setup image. */
@@ -39,7 +47,13 @@ internal class CropSetup(
     private var session = 0
     private var camera: String? = null
     private var expiresAt = 0L
-    private data class Calibration(val image: Bitmap, val layout: PreviewLayout, val suggestion: Crop)
+    private data class Calibration(
+        val image: Bitmap,
+        val layout: PreviewLayout,
+        val suggestion: Crop,
+        val action: SetupAction,
+        val tested: Framing?
+    )
     private var pending: Calibration? = null
     private var dialog: Dialog? = null
     private var error: String? = null
@@ -63,13 +77,23 @@ internal class CropSetup(
         camera = pkg
         waitingForCamera = true
         val started = SystemClock.elapsedRealtime()
-        val deadline = started + if (action.testPhoto) 7_000 else 10_000
-        val delayMs = SETUP_DELAY_SECONDS * 1_000L
+        val delayMs = action.delaySeconds * 1_000L
+        val deadline = started + delayMs + if (action.testPhoto) 3_000L else 6_000L
         handler.postDelayed({ fail("Camera setup timed out. Please try again.") }, deadline - started)
 
         fun valid() = id == session && waitingForCamera && !resumed &&
             SystemClock.elapsedRealtime() < deadline && ShutterService.instance === service &&
-            store.isSetUp && store.cameraPackage == pkg
+            store.isSetUp && store.cameraPackage == pkg &&
+            (action != SetupAction.TEST_PREVIEW || store.previewEnabled)
+
+        // Get a sensor reading before the screenshot even if the camera locks the
+        // display in portrait. The service stops listening after a short idle period.
+        fun trackRotation() {
+            if (!valid()) return
+            service.trackOrientation()
+            handler.postDelayed(::trackRotation, 2_000L)
+        }
+        if (action.screenshot) handler.postDelayed(::trackRotation, delayMs - 1_500L)
 
         var lastWindow: CameraWindow? = null
         var visibleSince = 0L
@@ -99,6 +123,7 @@ internal class CropSetup(
                 }
             }
             if (window == null) return fail(OPEN_CAMERA)
+            val turns = previewTurns(window.rotation, service.deviceTurn)
             service.captureCamera(pkg, window) { bitmap, reason ->
                 if (session != id) {
                     bitmap?.recycle()
@@ -124,25 +149,33 @@ internal class CropSetup(
                 notice.show(service)
                 handler.postDelayed(notice::hide, 3_500L)
                 if (!action.testPhoto) service.signalPreviewReady()
-                prepareEditor(id, bitmap, window.rotation)
+                prepareEditor(id, bitmap, window.rotation, turns, action)
             }
         }
-        // Check window stability during the four seconds, not afterwards.
+        // The stability check runs during the countdown.
         handler.postDelayed(::checkCamera, if (action.testPhoto) delayMs else 250L)
     }
 
-    private fun prepareEditor(id: Int, bitmap: Bitmap, rotation: Int) {
+    private fun prepareEditor(id: Int, bitmap: Bitmap, rotation: Int, turns: Int, action: SetupAction) {
+        val raw = PreviewLayout(bitmap.width, bitmap.height, rotation)
+        val tested = if (action == SetupAction.TEST_PREVIEW) store.cameraFraming(raw, turns) else null
         Dispatchers.Default.asExecutor().execute {
-            // Scaling first can erase a one-pixel black separator between the scene and controls.
-            val layout = PreviewLayout(bitmap.width, bitmap.height, rotation)
-            val suggestion = detectCrop(bitmap.width, bitmap.height, bitmap::getPixel)
+            // Test the same crop as a live watch request, including Auto's fallback.
+            // The setup detector is only a suggestion when there is no frame to test.
+            val area = tested?.forImage(raw.width, raw.height, bitmap::getPixel)
+                ?: detectCrop(raw.width, raw.height, bitmap::getPixel)
             val scale = minOf(1f, 960f / maxOf(bitmap.width, bitmap.height))
-            val image = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+            val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
                 (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
-            if (image !== bitmap) bitmap.recycle()
+            if (scaled !== bitmap) bitmap.recycle()
+            val image = if (turns == 0) scaled else {
+                val matrix = Matrix().apply { setRotate(turns * 90f) }
+                Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, matrix, false)
+                    .also { if (it !== scaled) scaled.recycle() }
+            }
             activity.runOnUiThread {
                 if (session != id) image.recycle() else {
-                    pending = Calibration(image, layout, suggestion)
+                    pending = Calibration(image, raw.upright(turns), area.turned(turns), action, tested)
                     if (resumed) showPending()
                 }
             }
@@ -197,7 +230,7 @@ internal class CropSetup(
     }
 
     private fun showPending() {
-        val (image, layout, suggestion) = pending ?: return
+        val (image, layout, suggestion, setupAction, tested) = pending ?: return
         val pkg = camera ?: return
         if (dialog != null) return
         if (pkg != store.cameraPackage || !store.isSetUp) {
@@ -257,8 +290,41 @@ internal class CropSetup(
             Toast.makeText(activity, "Preview saved.", Toast.LENGTH_SHORT).show()
         }
 
+        var testing = setupAction == SetupAction.TEST_PREVIEW
+        var showContext = false
         fun showFrame(editing: Boolean) {
             editor.editing = editing
+            editor.previewOnly = testing && tested != null && !showContext && !editing
+            actions.removeAllViews()
+            if (testing && !editing) {
+                title.text = activity.getString(R.string.preview_test_title, layout.title)
+                instruction.text = when {
+                    tested == null -> "No saved layout fits this screen. The red frame is a suggestion."
+                    showContext -> "The red frame shows which part of the screen your Pebble would display."
+                    else -> "Check that the whole scene is visible and upright."
+                }
+                val canAdjust = recipient != null && !switchingApp
+                guidance.text = when {
+                    tested == null -> "You can set up a layout using this screenshot."
+                    showContext && canAdjust -> "Tap “Adjust” to set a manual frame for this rotation."
+                    showContext -> "Your saved layouts haven’t changed."
+                    else -> "This shows the framing. Colours and detail depend on your Pebble."
+                }
+                action("Done", primary = true) { clear() }
+                if (tested != null) {
+                    action(if (showContext) "Preview" else "Show frame") {
+                        showContext = !showContext
+                        showFrame(false)
+                    }
+                    if (canAdjust) action("Adjust") { showFrame(true) }
+                } else {
+                    action("Set up") {
+                        testing = false
+                        showFrame(false)
+                    }
+                }
+                return
+            }
             title.text = if (editing) "Adjust the preview" else "Does the red frame fit?"
             instruction.text = if (editing)
                 "Drag an edge or corner to resize the frame. Drag inside it to move it." else
@@ -270,7 +336,7 @@ internal class CropSetup(
                     return@buildString
                 }
                 when {
-                    editing -> append("Your fixed frame rotates with the screen. It stays the same size if you change the photo’s aspect ratio.")
+                    editing -> append("A manual frame rotates with your phone. If the preview changes shape, for example when you change the aspect ratio, you’ll need to adjust the frame again.")
                     !automatic -> append("Tap “Looks right” to keep this fixed frame.")
                     else -> {
                         append("Tap “Looks right” to use automatic detection. ")
@@ -284,15 +350,15 @@ internal class CropSetup(
                 }
                 if (!editing) {
                     append("\n\nTap “Adjust” to set the frame manually.")
-                    append("\nEither way, the frame rotates with the screen.")
+                    append("\nEither way, the frame rotates with your phone.")
                     append("\nCancel if the scene is missing.")
                 }
                 when {
                     switchingApp -> append("\nSaving with a different Pebble app removes all previous layouts.")
-                    replacing && !editing -> append("\nSaving replaces the previous frame.")
+                    replacing -> append("\nSaving replaces the previous frame for ${layout.title}.")
+                    store.previewLayouts.isNotEmpty() -> append("\nSaving adds a separate layout for ${layout.title}.")
                 }
             }
-            actions.removeAllViews()
             if (editing) {
                 action("Back") { showFrame(false) }
                 action("Full image") { editor.reset() }

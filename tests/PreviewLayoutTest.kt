@@ -51,6 +51,19 @@ fun main() {
     check(portrait.resolveCrop(calibrated) == crops[0])
     check(unfolded.resolveCrop(calibrated) == Crop())
 
+    // A second rotation overrides the first only in that orientation. In particular,
+    // a fixed landscape frame cannot take over an auto default for the other side.
+    val override = SavedCrop(left, landscapeOverride)
+    val perRotation = listOf(auto, override, SavedCrop(unfolded, Crop()))
+    check(left.resolveFraming(perRotation) == Framing(landscapeOverride))
+    check(right.resolveFraming(perRotation) == Framing(crops[3], true))
+    check(inverted.resolveFraming(perRotation) == Framing(crops[2], true))
+    check(right.copy(width = 2380).resolveFraming(perRotation) == Framing(crops[3], true))
+    // The first save can itself be in landscape. A foldable's other screen has its own fallback.
+    val landscapeFirst = listOf(override, auto, SavedCrop(unfolded, Crop()))
+    check(right.resolveFraming(landscapeFirst) == Framing(landscapeOverride.turned(2)))
+    check(PreviewLayout(2208, 1768, 3).resolveCrop(landscapeFirst) == Crop())
+
     // The rules shown under "How layouts are chosen" must match the runtime lookup.
     // 3% is inclusive on both axes. Prefer same rotation even when a rotated crop
     // would fit exactly, then fall back to the rotated one outside that tolerance.
@@ -79,7 +92,23 @@ fun main() {
         val physical = deviceQuarterTurn((360 - rotation * 90) % 360, null)
         check(previewTurns(rotation, physical) == 0) // screenshot already upright
         check(previewTurns(0, physical) == (4 - rotation) % 4) // portrait lock
+        // Same physical orientation, from every possible raw display rotation.
+        // Only the miniature sent to the watch should be turned after cropping.
+        val ownFrame = if (rotation == 1) landscapeOverride else crops[rotation]
+        for ((displayRotation, raw) in layouts.withIndex()) {
+            val turns = previewTurns(displayRotation, physical)
+            check(raw.upright(turns) == layouts[rotation])
+            check(raw.upright(turns).upright(-turns) == raw)
+            check(crops[displayRotation].turned(turns) == crops[rotation])
+            check(crops[rotation].turned(-turns) == crops[displayRotation])
+            val chosen = checkNotNull(raw.resolveFraming(perRotation, turns))
+            check(chosen.automatic == (rotation != 1))
+            check(chosen.crop == ownFrame.turned(-turns))
+            check(raw.resolveFraming(listOf(auto), turns) == Framing(crops[displayRotation], true))
+        }
     }
+    // With no sensor reading, the on-screen orientation is the only one available.
+    check(portrait.resolveFraming(perRotation, previewTurns(0, null)) == Framing(crops[0], true))
     val expected = listOf(
         intArrayOf(1, 2, 3, 4, 5, 6), intArrayOf(4, 1, 5, 2, 6, 3),
         intArrayOf(6, 5, 4, 3, 2, 1), intArrayOf(3, 6, 2, 5, 1, 4)

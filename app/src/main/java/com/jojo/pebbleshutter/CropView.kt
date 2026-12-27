@@ -6,10 +6,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /** Fit the entire screenshot on screen. Drag a side or corner to resize, or the inside to move. */
 class CropView(context: Context, private val image: Bitmap, private val suggestion: Crop) : View(context) {
@@ -17,12 +19,18 @@ class CropView(context: Context, private val image: Bitmap, private val suggesti
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val frame = RectF()
     private val box = RectF()
+    private val source = Rect()
     private var horizontal = 0
     private var vertical = 0
     private var lastX = 0f
     private var lastY = 0f
     var crop = suggestion
         private set
+    var previewOnly = false
+        set(value) {
+            field = value
+            invalidate()
+        }
     var editing = false
         set(value) {
             field = value
@@ -37,6 +45,18 @@ class CropView(context: Context, private val image: Bitmap, private val suggesti
 
     override fun onDraw(canvas: Canvas) {
         if (image.isRecycled) return
+        if (previewOnly) {
+            // Show the entire selected area at the phone's resolution, without stretching it.
+            source.set((crop.left * image.width).toInt(), (crop.top * image.height).toInt(),
+                ceil(crop.right * image.width).toInt(), ceil(crop.bottom * image.height).toInt())
+            if (source.isEmpty) return
+            val fit = minOf(width.toFloat() / source.width(), height.toFloat() / source.height())
+            val x = (width - source.width() * fit) / 2
+            val y = (height - source.height() * fit) / 2
+            frame.set(x, y, width - x, height - y)
+            canvas.drawBitmap(image, source, frame, paint)
+            return
+        }
         val scale = minOf((width - 24 * dp) / image.width, (height - 24 * dp) / image.height)
         if (scale <= 0f) return
         val dx = (width - image.width * scale) / 2

@@ -2,7 +2,7 @@ package com.jojo.pebbleshutter
 
 import kotlin.math.abs
 
-/** Dimensions of the actual camera screenshot. Rotation is the Android Surface rotation (0..3). */
+/** Screenshot dimensions and orientation in Android Surface rotation units (0..3). */
 internal data class PreviewLayout(val width: Int, val height: Int, val rotation: Int) {
     val title: String get() = when {
         height > width -> "Portrait"
@@ -10,6 +10,15 @@ internal data class PreviewLayout(val width: Int, val height: Int, val rotation:
         else -> "Square"
     } + " · ${rotation * 90}°"
     val sizeLabel: String get() = "$width × $height"
+}
+
+// A clockwise image turn corresponds to a decrease in Android's display rotation.
+// For example, a camera locked at 0° needs one clockwise turn when held at 270°.
+internal fun PreviewLayout.upright(turns: Int): PreviewLayout {
+    val target = Math.floorMod(rotation - turns, 4)
+    if (target == rotation) return this
+    return if (turns % 2 == 0) PreviewLayout(width, height, target)
+        else PreviewLayout(height, width, target)
 }
 
 internal const val LAYOUT_TOLERANCE_PERCENT = 3
@@ -35,11 +44,11 @@ internal data class SavedCrop(val layout: PreviewLayout, val crop: Crop, val aut
     }
 }
 
-// Changing from ROTATION_0 to ROTATION_90 maps the old top edge to the new left.
-private fun Crop.rotate(turns: Int): Crop = when (turns) {
-    1 -> Crop(top, 1f - right, bottom, 1f - left)
+/** Turn the normalized rectangle clockwise with the image. Negative turns undo the rotation. */
+internal fun Crop.turned(turns: Int): Crop = when (Math.floorMod(turns, 4)) {
+    1 -> Crop(1f - bottom, left, 1f - top, right)
     2 -> Crop(1f - right, 1f - bottom, 1f - left, 1f - top)
-    3 -> Crop(1f - bottom, left, 1f - top, right)
+    3 -> Crop(top, 1f - right, bottom, 1f - left)
     else -> this
 }
 
@@ -48,28 +57,35 @@ internal data class Framing(val crop: Crop, val automatic: Boolean = false) {
         if (automatic) adaptiveCrop(width, height, crop, pixel) else crop
 }
 
-internal fun PreviewLayout.resolveFraming(saved: List<SavedCrop>): Framing? {
-    saved.firstOrNull { it.layout == this }?.let { return Framing(it.crop, it.automatic) }
-    // Allow small changes in system bars, but don't apply an unrelated foldable screen's crop.
-    // Prefer a calibration in this orientation, then the closest matching dimensions.
-    var best: Framing? = null
-    var bestScore = Double.POSITIVE_INFINITY
-    // SharedPreferences returns an unordered set. On an exact tie prefer a fixed frame.
-    val tieBreak = compareBy<SavedCrop>({ it.automatic }, { it.layout.rotation },
-        { it.layout.width }, { it.layout.height })
-    for ((other, crop, automatic) in saved.sortedWith(tieBreak)) {
-        val turns = (rotation - other.rotation + 4) % 4
-        val w = if (turns % 2 == 0) other.width else other.height
-        val h = if (turns % 2 == 0) other.height else other.width
-        val difference = maxOf(abs(width - w).toDouble() / w, abs(height - h).toDouble() / h)
+/** Select using the phone's orientation, but scan and crop the original screenshot. */
+internal fun PreviewLayout.resolveFraming(saved: List<SavedCrop>, turns: Int = 0): Framing? {
+    val target = upright(turns)
+    var closest: SavedCrop? = null
+    var bestDifference = Double.POSITIVE_INFINITY
+    var fallback: SavedCrop? = null
+    for (entry in saved) {
+        val other = entry.layout
+        if (other == target) {
+            closest = entry
+            break
+        }
+        // Allow small changes in system bars, but don't apply a different foldable screen's crop.
+        val aligned = other.upright(other.rotation - target.rotation)
+        val difference = maxOf(abs(target.width - aligned.width).toDouble() / aligned.width,
+            abs(target.height - aligned.height).toDouble() / aligned.height)
         if (difference > LAYOUT_TOLERANCE_PERCENT / 100.0) continue
-        val score = difference + if (turns == 0) 0.0 else 1.0
-        if (score < bestScore) {
-            bestScore = score
-            best = Framing(crop.rotate(turns), automatic)
+        if (other.rotation != target.rotation) {
+            // Entries are in save order. Added rotations only override their own orientation.
+            if (fallback == null) fallback = entry
+        } else if (difference < bestDifference ||
+            (difference == bestDifference && closest?.automatic == true && !entry.automatic)) {
+            bestDifference = difference
+            closest = entry
         }
     }
-    return best
+    val match = closest ?: fallback ?: return null
+    // Compose the layout and sensor rotations, avoiding a round trip through upright pixels.
+    return Framing(match.crop.turned(match.layout.rotation - rotation), match.automatic)
 }
 
 /** Clockwise sensor angle, with a dead band to prevent switching back and forth near 45°. */

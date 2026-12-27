@@ -24,28 +24,42 @@ class Store(context: Context) {
     val previewEnabled: Boolean
         get() = isSetUp && previewRecipient != null && prefs.getString("cropPackage", null) == cameraPackage
 
-    private fun savedCrops() = prefs.getStringSet("previewLayouts", null).orEmpty().mapNotNull(SavedCrop::decode)
+    private fun savedCrops(): List<SavedCrop> {
+        prefs.getString("orderedPreviewLayouts", null)?.let { records ->
+            return records.split(';').mapNotNull(SavedCrop::decode)
+        }
+        // Earlier versions stored an unordered set. Keep their display order on upgrade.
+        return prefs.getStringSet("previewLayouts", null).orEmpty().mapNotNull(SavedCrop::decode)
+            .sortedWith(compareBy({ it.layout.rotation }, { it.layout.width }, { it.layout.height }))
+    }
 
     internal val previewLayouts: List<SavedCrop>
-        get() = if (previewEnabled) savedCrops().sortedWith(
-            compareBy({ it.layout.rotation }, { it.layout.width }, { it.layout.height })
-        ) else emptyList()
+        get() = if (previewEnabled) savedCrops() else emptyList()
+
+    internal val defaultLayout: PreviewLayout?
+        get() = previewLayouts.firstOrNull()?.layout
 
     internal fun savePreviewCrop(
         pkg: String, recipient: String, layout: PreviewLayout, crop: Crop, automatic: Boolean = false
     ) {
         if (!isSetUp || cameraPackage != pkg) return
         // A new companion must not inherit consent for other previously calibrated layouts.
-        val existing = if (previewEnabled && recipient == previewRecipient) savedCrops() else emptyList()
-        val updated = existing.filterNot { it.layout == layout } + SavedCrop(layout, crop, automatic)
+        val updated = if (recipient == previewRecipient) previewLayouts.toMutableList() else mutableListOf()
+        // Replace in place so editing the default never promotes a rotation-specific layout.
+        val index = updated.indexOfFirst { it.layout == layout }
+        val saved = SavedCrop(layout, crop, automatic)
+        if (index < 0) updated.add(saved) else updated[index] = saved
         prefs.edit().removeLegacyCrop().putString("cropPackage", pkg).putString("previewRecipient", recipient)
-            .putStringSet("previewLayouts", updated.map { it.encode() }.toSet()).apply()
+            .putString("orderedPreviewLayouts", updated.joinToString(";") { it.encode() }).apply()
     }
 
-    internal fun previewFraming(layout: PreviewLayout): Framing? {
+    internal fun previewFraming(layout: PreviewLayout): Framing? = cameraFraming(layout, 0)
+
+    internal fun cameraFraming(layout: PreviewLayout, turns: Int): Framing? {
         val (width, height) = layout
         if (!previewEnabled || width <= 0 || height <= 0) return null
-        if (prefs.contains("previewLayouts")) return layout.resolveFraming(savedCrops())
+        if (prefs.contains("orderedPreviewLayouts") || prefs.contains("previewLayouts"))
+            return layout.resolveFraming(savedCrops(), turns)
         // v0.4 and earlier only saved the aspect direction. Keep that permission unchanged.
         if (!prefs.contains("portrait") || (height >= width) != prefs.getBoolean("portrait", false)) return null
         return Framing(Crop(prefs.getFloat("left", 0f), prefs.getFloat("top", 0f),
@@ -53,11 +67,11 @@ class Store(context: Context) {
     }
 
     private fun SharedPreferences.Editor.removeLegacyCrop() =
-        remove("portrait").remove("left").remove("top").remove("right").remove("bottom")
+        remove("previewLayouts").remove("portrait").remove("left").remove("top").remove("right").remove("bottom")
 
     fun forgetPreview(resetColor: Boolean = true) {
         val edit = prefs.edit().removeLegacyCrop().remove("cropPackage")
-            .remove("previewLayouts").remove("previewRecipient")
+            .remove("orderedPreviewLayouts").remove("previewRecipient")
         if (resetColor) edit.remove("previewColor")
         edit.apply()
     }

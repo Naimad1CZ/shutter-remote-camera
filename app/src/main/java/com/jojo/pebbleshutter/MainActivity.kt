@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private lateinit var previewGuide: TextView
     private lateinit var layoutHelp: Button
     private lateinit var captureLayout: Button
+    private lateinit var addLayout: Button
     private lateinit var previewForget: Button
     private lateinit var mono: RadioButton
     private lateinit var color: RadioButton
@@ -253,14 +254,17 @@ class MainActivity : Activity() {
             return card(4, "Watch preview", "Preview needs Android 11 or later. You can still use the shutter.")
         }
         val card = card(4, "Watch preview")
-        previewGuide = label(getString(R.string.preview_rotation), 15f, Color.WHITE)
-        card.addView(previewGuide, margins(10))
         layoutList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(layoutList, margins(12))
-        card.addView(label(captureTiming(testPhoto = false) + " " + previewInstructions(), 15f, Color.WHITE), margins(10))
+        previewGuide = label("", 15f, Color.WHITE)
+        card.addView(previewGuide, margins(10))
         card.addView(label(screenshotNote(), 14f, grey), margins(6))
-        captureLayout = button("Set up preview", primary = true) { startSetup(SetupAction.PREVIEW_ONLY) }
+        captureLayout = button("Set up preview", primary = true) {
+            startSetup(if (store.previewLayouts.isEmpty()) SetupAction.PREVIEW_ONLY else SetupAction.TEST_PREVIEW)
+        }
         card.addView(captureLayout, margins(12))
+        addLayout = button("Add or update layout", primary = false) { startSetup(SetupAction.LAYOUT) }
+        card.addView(addLayout, margins(8))
         layoutHelp = button("How layouts are chosen", primary = false) { explainLayouts() }
         card.addView(layoutHelp, margins(8))
 
@@ -303,10 +307,11 @@ class MainActivity : Activity() {
 
     private fun explainLayouts() {
         AlertDialog.Builder(this).setTitle("How layouts are chosen")
-            .setMessage(getString(R.string.preview_rotation) + " If you have a layout for the new orientation, the phone uses it first.\n\n" +
-                "Auto uses black borders to find the preview when you change the aspect ratio. If the borders are unclear, it uses your saved frame. Fixed keeps the area you chose.\n\n" +
-                "The phone looks for the same screenshot size and rotation, then a similar size at that rotation, then a rotated layout. Each dimension must match within $LAYOUT_TOLERANCE_PERCENT%.\n\n" +
-                "You can save one layout per screenshot size and screen rotation. If both stay the same, saving a new frame replaces the previous one, even if you switch from 4:3 to 16:9.")
+            .setMessage("Your first layout is the default. It rotates with your phone unless you’ve saved a layout for that rotation.\n\n" +
+                "To use a different frame, tap “Add or update layout” and hold the phone in that position. Tap “Adjust” to set the frame manually.\n\n" +
+                "Auto looks for black borders around the preview. If it can’t find them, it uses your saved frame. Manual always uses the frame you chose.\n\n" +
+                "Changing the aspect ratio alone doesn’t create a layout. If you save a manual frame for 16:9, it replaces the 4:3 frame for the same screen size and rotation.\n\n" +
+                "The app looks for the same size and rotation, then a similar size at that rotation, then a rotated default. Each dimension must match within $LAYOUT_TOLERANCE_PERCENT%. If the phone can’t detect its position, it uses the screen rotation.")
             .setPositiveButton("Got it", null).show()
     }
 
@@ -318,8 +323,10 @@ class MainActivity : Activity() {
         layoutList.removeAllViews()
         layoutList.visibility = if (enabled) View.VISIBLE else View.GONE
         layoutHelp.visibility = if (enabled) View.VISIBLE else View.GONE
-        captureLayout.text = if (layouts.isEmpty()) "Set up preview" else "Add or update layout"
-        previewGuide.visibility = if (enabled && layouts.isNotEmpty()) View.VISIBLE else View.GONE
+        captureLayout.text = if (layouts.isEmpty()) "Set up preview" else "Test preview"
+        addLayout.visibility = if (layouts.isEmpty()) View.GONE else View.VISIBLE
+        previewGuide.text = if (layouts.isEmpty()) captureTiming(testPhoto = false) + " " + previewInstructions()
+            else "Shutter Remote takes a screenshot after $PREVIEW_TEST_SECONDS seconds. You can use that time to turn your phone or change the aspect ratio. Return here after the buzz. No photo is taken."
         if (!enabled) return
         val title = when {
             layouts.isEmpty() -> "Set up preview again to enable rotation."
@@ -327,19 +334,23 @@ class MainActivity : Activity() {
             else -> "${layouts.size} saved layouts"
         }
         layoutList.addView(label(title, 15f, Color.WHITE, bold = true))
+        val default = store.defaultLayout
         for (saved in layouts) {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             row.addView(LayoutThumbnail(this, saved), LinearLayout.LayoutParams(dp(54), dp(44)))
-            val mode = if (saved.automatic) "Auto" else "Fixed"
-            row.addView(label("${saved.layout.title} · $mode\n${saved.layout.sizeLabel} px", 14f, Color.WHITE),
+            val mode = if (saved.automatic) "Auto" else "Manual"
+            val description = if (saved.layout == default) "Default · $mode" else mode
+            row.addView(label("$description\n${saved.layout.title} · ${saved.layout.sizeLabel} px", 14f, Color.WHITE),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(14) })
             layoutList.addView(row, margins(10))
         }
         if (layouts.isNotEmpty()) {
-            val tip = if (layouts.any { it.automatic })
-                "You can test Auto by turning your phone or changing the camera’s aspect ratio. If the whole scene still fits on your Pebble, you’re all set."
-            else
-                "A fixed frame stays the same when you change the camera’s aspect ratio. If it no longer fits, you can update it below."
+            val tip = buildString {
+                append("Your default layout rotates with your phone. You can save a separate frame for each rotation.")
+                if (layouts.any { !it.automatic }) {
+                    append("\n\nManual frames don’t resize automatically. If the preview changes shape, for example when you change the aspect ratio, update the frame for that rotation.")
+                }
+            }
             layoutList.addView(label(tip, 14f, grey), margins(10))
         }
     }

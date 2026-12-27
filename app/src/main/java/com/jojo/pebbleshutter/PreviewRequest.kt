@@ -57,10 +57,10 @@ internal suspend fun previewFrame(context: Context, token: Byte, displayColor: B
         else -> NO_IMAGE
     })
     val layout = PreviewLayout(image.width, image.height, window.rotation)
-    val framing = store.previewFraming(layout)
+    val turns = previewTurns(window.rotation, service.deviceTurn)
+    val framing = store.cameraFraming(layout, turns)
     val frame = try {
         if (framing == null) return error(NEED_SETUP)
-        val turns = previewTurns(window.rotation, service.deviceTurn)
         val preferColor = store.previewColor
         withContext(Dispatchers.Default) {
             val (w, h) = layout
@@ -78,8 +78,9 @@ internal suspend fun previewFrame(context: Context, token: Byte, displayColor: B
     }
     // Consent, activity and the selected companion may have changed during capture/encoding.
     if (picker.getCurrentlySelectedApp() != recipient || store.previewRecipient != recipient ||
-        store.previewFraming(layout) != framing) return error(NEED_SETUP)
+        store.cameraFraming(layout, turns) != framing) return error(NEED_SETUP)
     if (service.cameraWindow(pkg) != window) return error(NO_CAMERA)
+    if (previewTurns(window.rotation, service.deviceTurn) != turns) return error(RETRY)
     return frame
 }
 
