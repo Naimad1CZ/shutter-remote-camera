@@ -17,11 +17,15 @@ The [Core Devices phone app](https://github.com/coredevices/mobileapp/blob/e8067
 
 The Android accessibility service reads the viewfinder via [screenshot APIs](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#takeScreenshotOfWindow(int,%20java.util.concurrent.Executor,%20android.accessibilityservice.AccessibilityService.TakeScreenshotCallback)). The device camera remains under the control of its own app. During setup the detector samples across every row and column of the original screenshot before resizing it for the editor. It searches from the centre out for the innermost black separators above and below the scene or on either side. It checks the neighbouring lines for scene content, tolerates icons in the bars and can pick up one-pixel separators. The user checks the result before saving. Dark scenes and controls overlaid on the picture can still defeat the heuristic.
 
+During setup and live preview, a sampled pixel counts as near-black if its red, green and blue values are all at most 14 out of 255. Ordinary lighting is enough. A very dark scene can blend into a control panel.
+
 ### Setup timing
 
 The step 3 test waits four seconds to let the camera open and give the user time to aim. The optional combined test requests a screenshot first. Once the callback arrives, the app checks that the same camera window is still active and presses the shutter once. If Android blocks the screenshot but the same camera is still active, the shutter test can still run. A timeout or early return cancels the pending action.
 
-Step 4 checks the saved camera window every 250 ms and requests one screenshot after its ID, bounds and rotation have stayed the same for 1.25 seconds. A window change restarts that short wait. The app gives up after ten seconds. These checks cannot guarantee that a slow camera has finished drawing its first frame.
+Step 4 gives the user the same four seconds to choose an aspect ratio. During that time the app checks the saved camera window every 250 ms. It requests one screenshot once the four seconds have passed, the window ID, bounds and rotation have stayed the same for 1.25 seconds and Android's screenshot cooldown has elapsed. The app gives up after ten seconds. These checks cannot guarantee that a slow camera has finished drawing its first frame.
+
+After a successful capture, a **Screenshot ready** message appears over the camera for up to 3.5 seconds while the app analyses the image. It passes touches through to the camera. The setup screenshot stays in memory and expires after two continuous minutes away from Shutter Remote. The review and manual editor have no foreground time limit.
 
 ### Auto and Fixed
 
@@ -94,8 +98,16 @@ The savings depend on the scene. The host tests also include noisy inputs where 
 
 ## Checks on real devices
 
+### Android setup
+
+- With three-button navigation enabled, scroll to **Troubleshooting** and tap it. Check the review and editor buttons in portrait and landscape. All controls should stay clear of the system bars.
+- Try both **Test photo + preview** and **Set up preview**. Change the aspect ratio within four seconds. Check that the message appears over the camera, that you can still tap the camera controls and that only the combined test takes a photo.
+- Return to the app immediately after capture. Leave the review open for more than two minutes, then tap **Adjust**. Switch away from the editor for under two minutes and check that your edits survive. Leave again for over two minutes and check that the screenshot expires.
+
+### Watch preview
+
 1. With preview off, test instant capture and timer cancellation. Confirm the saved photo in the native camera.
-2. Try a bright scene with dark controls. Choose **Looks right**, then switch between 4:3, 16:9 and square. Check the edges on the watch and cover the lens to check fallback. Repeat with **Adjust** and **Save** or **Update** and verify that the frame stays fixed. Test cancellation, reset and a camera that blocks capture if available.
+2. Try a scene in ordinary light with black borders. Choose **Looks right**, then switch between 4:3, 16:9 and square. Check the edges on the watch and cover the lens to check fallback. Repeat with **Adjust** and **Save** or **Update** and verify that the frame stays fixed. Test cancellation, reset and a camera that blocks capture if available.
 3. With **Colour when available** selected, switch from Time 2 to a monochrome watch and back. Verify that colour returns automatically. Try **Always black & white** on Time 2. Check framing, lag and shutter response during transfer. Change app, lock the phone and turn preview off. Verify no further images arrive. Check that the watch discards stale images and that a disconnect leaves shutter-only operation usable after reconnecting.
 4. Press **Down** with the camera closed. Open it within ten seconds and check that the preview starts. Repeat without opening the camera and check that the watch stops waiting. Move the camera during the countdown and check that the view changes until the shutter fires.
 5. Turn the phone in both directions with an asymmetric crop. Check that the viewfinder stays upright with all four edges visible. Try a camera with a portrait-locked interface. Save a separate layout in landscape or on a second screen and verify that the original still works.

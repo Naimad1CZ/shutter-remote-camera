@@ -23,20 +23,20 @@ You can set up preview in the same visit as the test photo, or skip the photo en
 | --- | --- | --- |
 | Test the shutter | Step 3 → **Take test photo** | You have four seconds to aim. The app presses the shutter without requesting a screenshot. |
 | Test and set up preview together | Step 3 → **Also set up watch preview** → **Test photo + preview** | After four seconds, the app takes one screenshot just before pressing the shutter. This avoids capturing the camera's photo review. |
-| Set up preview without a photo | Step 4 → **Set up preview** or **Add or update layout** | The app takes one screenshot once the camera window settles. Return after the buzz or the **Screenshot ready** message. |
+| Set up preview without a photo | Step 4 → **Set up preview** or **Add or update layout** | The app takes one screenshot after four seconds. It may wait a little longer if the camera is still opening or rotating. |
 
 ### Check the red frame
 
-1. Aim at a bright, detailed scene and keep your camera open until the test or screenshot finishes. Return to Shutter Remote within two minutes.
-2. Check that the red frame includes **the whole scene** and leaves out the camera buttons where possible. If only the buttons are visible, tap **Cancel**. Your camera may block screenshots.
-3. Choose how to frame the watch preview. Your camera still takes the original photo.
-   - **Looks right** accepts the suggestion. In **Auto**, the phone checks for clear black borders on each preview. The area sent to your watch can move, shrink or grow beyond the red frame. If the borders are unclear, it uses the saved frame. If the suggestion is inset both horizontally and vertically, the screen explains that the area will stay fixed.
+1. Use the four seconds to choose the camera's aspect ratio. Avoid very dark scenes. After the buzz or the **Screenshot ready** message, return to Shutter Remote within two minutes. You can take your time once the frame is on screen.
+2. Check that the red frame matches the edges of **the whole scene**. Ignore any buttons drawn over the picture, even if the picture fills the screen. If the scene is missing, tap **Cancel**. Your camera may block screenshots.
+3. Choose how to frame the watch preview. **Auto and Fixed both rotate with the screen.** Your camera still takes the original photo.
+   - **Looks right** accepts the suggestion. **Auto** uses clear black borders to follow changes in aspect ratio. If the borders are unclear, it uses the saved frame. If the frame spans neither the full width nor the full height of the screenshot, the screen explains that the area will stay fixed.
    - **Adjust** lets you drag the edges or corners to resize, drag inside to move, or choose **Full image**. Tap **Save** or **Update** to keep a **Fixed** area, even if you leave the suggestion unchanged. **Back** restores the suggestion.
 4. Keep the phone unlocked with the camera open. Press **Down** on your watch. If the camera is closed, you have 10 seconds to open it. Press **Down** again to stop waiting. Black bars preserve the entire selected area.
 
 ### Which layout will the watch use?
 
-If the whole scene fits on your watch, you're all set. Auto can often follow a change from 4:3 to 16:9 or square. If you see camera buttons or part of the scene is cut off, keep the phone in that position with that photo aspect ratio and use **Add or update layout** in step 4. Each diagram shows the saved frame in orange. Auto uses this frame when it can't find the borders.
+Start with one layout. If the frame no longer fits after you turn the phone or change the aspect ratio, keep that setting and use **Add or update layout** in step 4. Each diagram shows the saved frame in orange.
 
 The phone first looks for the same screenshot size and display rotation. Next it tries the closest size at that rotation. Finally it tries rotating another saved layout to fit. Width and height must each match within 3%. If nothing fits, set up a layout for the new screen. Saving again at the same size and rotation replaces that layout. Switching lenses or changing camera modes alone does not create another layout.
 

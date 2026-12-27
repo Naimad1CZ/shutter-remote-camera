@@ -62,7 +62,7 @@ class MainActivity : Activity() {
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(56), dp(20), dp(32))
+            setPadding(dp(20), dp(24), dp(20), dp(32))
         }
 
         col.addView(label("Shutter Remote", 30f, Color.WHITE, bold = true))
@@ -153,6 +153,8 @@ class MainActivity : Activity() {
         col.addView(troubleshooting)
 
         setContentView(ScrollView(this).apply {
+            avoidSystemBars(window)
+            clipToPadding = true
             setBackgroundColor(Color.BLACK)
             addView(col)
         })
@@ -196,8 +198,15 @@ class MainActivity : Activity() {
         "Android captures just the camera window. The screenshot isn't saved."
     else "Android captures the whole screen, including notifications. The screenshot isn't saved."
 
+    private fun previewInstructions(): String =
+        "You have $SETUP_DELAY_SECONDS seconds to set the camera’s aspect ratio. Avoid very dark scenes. " +
+            "After the buzz or “Screenshot ready” message, return here to check the red frame."
+
     private fun testCard(): LinearLayout {
-        val card = card(3, "Test the shutter", "The camera opens. You have 4 seconds to aim before it takes a photo.")
+        val card = card(3, "Test the shutter")
+        val photoOnly = "The camera opens. You have $SETUP_DELAY_SECONDS seconds to aim before it takes a photo."
+        val explanation = label(photoOnly, 14f, grey)
+        card.addView(explanation, margins(10))
         val includePreview = CheckBox(this).apply {
             setText(R.string.also_setup_preview)
             minHeight = dp(44)
@@ -211,10 +220,10 @@ class MainActivity : Activity() {
         }
         if (Build.VERSION.SDK_INT >= 30) {
             card.addView(includePreview, margins(6))
-            val note = label("We'll take one screenshot just before the photo. Return here to check the red frame. " +
-                screenshotNote(), 14f, grey).apply { visibility = View.GONE }
+            val note = label(previewInstructions() + "\n" + screenshotNote(), 14f, grey).apply { visibility = View.GONE }
             card.addView(note, margins(4))
             includePreview.setOnCheckedChangeListener { _, checked ->
+                explanation.text = if (checked) "The camera opens and Shutter Remote takes a screenshot just before the test photo." else photoOnly
                 note.visibility = if (checked) View.VISIBLE else View.GONE
                 test.text = if (checked) "Test photo + preview" else "Take test photo"
             }
@@ -240,11 +249,12 @@ class MainActivity : Activity() {
             return card(4, "Watch preview", "Preview needs Android 11 or later. You can still use the shutter.")
         }
         val card = card(4, "Watch preview")
-        previewGuide = label("", 15f, Color.WHITE)
+        previewGuide = label(getString(R.string.preview_rotation), 15f, Color.WHITE)
         card.addView(previewGuide, margins(10))
         layoutList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(layoutList, margins(12))
-        card.addView(label("Preview setup won't take a photo. " + screenshotNote(), 14f, grey), margins(6))
+        card.addView(label("The camera opens for a screenshot only. " + previewInstructions(), 15f, Color.WHITE), margins(10))
+        card.addView(label(screenshotNote(), 14f, grey), margins(6))
         captureLayout = button("Set up preview", primary = true) { startSetup(SetupAction.PREVIEW_ONLY) }
         card.addView(captureLayout, margins(12))
         layoutHelp = button("How layouts are chosen", primary = false) { explainLayouts() }
@@ -289,9 +299,9 @@ class MainActivity : Activity() {
 
     private fun explainLayouts() {
         AlertDialog.Builder(this).setTitle("How layouts are chosen")
-            .setMessage("Start with one layout. If turning the phone or unfolding it changes the framing, save another in that position.\n\n" +
-                "The phone first looks for the same screenshot size and rotation. It then tries a similar size at that rotation, then a rotated layout. Each dimension must match within $LAYOUT_TOLERANCE_PERCENT%.\n\n" +
-                "Auto follows clear black borders when the viewfinder moves or changes shape. If the borders are unclear, it uses the saved frame. Fixed always uses the frame you chose.\n\n" +
+            .setMessage(getString(R.string.preview_rotation) + " If you have a layout for the new orientation, the phone uses it first.\n\n" +
+                "Auto uses black borders to find the preview when you change the aspect ratio. If the borders are unclear, it uses your saved frame. Fixed keeps the area you chose.\n\n" +
+                "The phone looks for the same screenshot size and rotation, then a similar size at that rotation, then a rotated layout. Each dimension must match within $LAYOUT_TOLERANCE_PERCENT%.\n\n" +
                 "Saving at the same size and rotation replaces that layout. A different photo aspect ratio alone doesn't create a new one.")
             .setPositiveButton("Got it", null).show()
     }
@@ -305,9 +315,7 @@ class MainActivity : Activity() {
         layoutList.visibility = if (enabled) View.VISIBLE else View.GONE
         layoutHelp.visibility = if (enabled) View.VISIBLE else View.GONE
         captureLayout.text = if (layouts.isEmpty()) "Set up preview" else "Add or update layout"
-        previewGuide.text = if (enabled)
-            "If the whole scene fits on your watch, you're all set." else
-            "Aim at a bright scene. After the buzz or “Screenshot ready” message, return here to check what your Pebble will show."
+        previewGuide.visibility = if (enabled && layouts.isNotEmpty()) View.VISIBLE else View.GONE
         if (!enabled) return
         val title = when {
             layouts.isEmpty() -> "Set up preview again to enable rotation."
@@ -324,7 +332,7 @@ class MainActivity : Activity() {
             layoutList.addView(row, margins(10))
         }
         if (layouts.isNotEmpty()) {
-            layoutList.addView(label("If turning the phone or changing the photo aspect ratio cuts off the scene or shows camera buttons, check the frame again with that setting.", 14f, grey), margins(10))
+            layoutList.addView(label("If the frame no longer fits after you turn the phone or change the aspect ratio, check it again with that setting.", 14f, grey), margins(10))
         }
     }
 

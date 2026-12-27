@@ -17,6 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlin.math.roundToInt
 
+internal const val SETUP_DELAY_SECONDS = 4
+private const val REVIEW_BACKGROUND_MS = 120_000L
+
 internal enum class SetupAction(val testPhoto: Boolean, val screenshot: Boolean) {
     TEST_ONLY(true, false),
     TEST_AND_PREVIEW(true, true),
@@ -31,6 +34,7 @@ internal class CropSetup(
     private val onChanged: () -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
+    private val notice = CaptureNotice()
     private var resumed = false
     private var session = 0
     private var camera: String? = null
@@ -41,6 +45,17 @@ internal class CropSetup(
     private var error: String? = null
 
     private var waitingForCamera = false
+    private val expireReview = Runnable {
+        if (!resumed && camera != null && !waitingForCamera) {
+            fail("Preview setup expired. Please try again.")
+        }
+    }
+
+    private fun startBackgroundExpiry() {
+        handler.removeCallbacks(expireReview)
+        expiresAt = SystemClock.elapsedRealtime() + REVIEW_BACKGROUND_MS
+        handler.postDelayed(expireReview, REVIEW_BACKGROUND_MS)
+    }
 
     fun start(pkg: String, service: ShutterService, action: SetupAction) {
         clear()
@@ -49,7 +64,7 @@ internal class CropSetup(
         waitingForCamera = true
         val started = SystemClock.elapsedRealtime()
         val deadline = started + if (action.testPhoto) 7_000 else 10_000
-        expiresAt = deadline
+        val delayMs = SETUP_DELAY_SECONDS * 1_000L
         handler.postDelayed({ fail("Camera setup timed out. Please try again.") }, deadline - started)
 
         fun valid() = id == session && waitingForCamera && !resumed &&
@@ -77,7 +92,8 @@ internal class CropSetup(
                     lastWindow = window
                     visibleSince = now
                 }
-                if (window == null || now - visibleSince < 1_250 || now < service.nextCaptureAt) {
+                if (window == null || SystemClock.elapsedRealtime() - started < delayMs ||
+                    now - visibleSince < 1_250 || now < service.nextCaptureAt) {
                     handler.postDelayed(::checkCamera, 250)
                     return
                 }
@@ -102,14 +118,17 @@ internal class CropSetup(
                     fail(reason ?: "Could not capture the camera preview.")
                     return@captureCamera
                 }
-                expiresAt = SystemClock.elapsedRealtime() + 120_000
-                handler.postDelayed({ fail("Preview setup expired. Please try again.") }, 120_000)
+                startBackgroundExpiry()
+                // Signal capture immediately, before the slower pixel scan. Returning
+                // during the scan must not suppress the cue or cancel the review.
+                notice.show(service)
+                handler.postDelayed(notice::hide, 3_500L)
                 if (!action.testPhoto) service.signalPreviewReady()
                 prepareEditor(id, bitmap, window.rotation)
             }
         }
-        // Only a test photo needs an aiming countdown.
-        handler.postDelayed(::checkCamera, if (action.testPhoto) 4_000L else 250L)
+        // Check window stability during the four seconds, not afterwards.
+        handler.postDelayed(::checkCamera, if (action.testPhoto) delayMs else 250L)
     }
 
     private fun prepareEditor(id: Int, bitmap: Bitmap, rotation: Int) {
@@ -124,7 +143,7 @@ internal class CropSetup(
             activity.runOnUiThread {
                 if (session != id) image.recycle() else {
                     pending = Calibration(image, layout, suggestion)
-                    if (resumed) showPending() else toast("Screenshot ready. Return to Shutter Remote.")
+                    if (resumed) showPending()
                 }
             }
         }
@@ -132,22 +151,30 @@ internal class CropSetup(
 
     fun resume() {
         resumed = true
+        notice.hide()
+        handler.removeCallbacks(expireReview)
         if (waitingForCamera) {
             fail("Setup cancelled. Keep the camera open until the test or screenshot finishes.")
-        } else if (camera != null && SystemClock.elapsedRealtime() >= expiresAt) {
+        } else if (expiresAt != 0L && SystemClock.elapsedRealtime() >= expiresAt) {
             fail("Preview setup expired. Please try again.")
         } else {
+            expiresAt = 0L
             error?.let { toast(it) }
             error = null
             showPending()
         }
     }
 
-    fun pause() { resumed = false }
+    fun pause() {
+        resumed = false
+        if (camera != null && !waitingForCamera) startBackgroundExpiry()
+    }
 
     fun clear() {
         session++
+        notice.hide()
         waitingForCamera = false
+        expiresAt = 0L
         handler.removeCallbacksAndMessages(null)
         dialog?.setOnDismissListener(null)
         dialog?.dismiss()
@@ -161,6 +188,7 @@ internal class CropSetup(
     private fun toast(text: String) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
 
     private fun fail(reason: String) {
+        ShutterService.log(reason)
         clear()
         if (resumed) toast(reason) else {
             error = reason
@@ -181,9 +209,10 @@ internal class CropSetup(
         val replacing = !switchingApp && store.previewLayouts.any { it.layout == layout }
         val editor = CropView(activity, image, suggestion)
         val screen = Dialog(activity, android.R.style.Theme_Material_NoActionBar)
+        screen.setCanceledOnTouchOutside(false)
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
+            screen.window?.let { avoidSystemBars(it) }
             setBackgroundColor(Color.BLACK)
         }
         val pad = (16 * activity.resources.displayMetrics.density).roundToInt()
@@ -233,7 +262,7 @@ internal class CropSetup(
             title.text = if (editing) "Adjust the preview" else "Does the red frame fit?"
             instruction.text = if (editing)
                 "Drag an edge or corner to resize the frame. Drag inside it to move it." else
-                "Check that the automatically detected frame includes the full scene and leaves out the camera buttons."
+                "Check that the frame matches the edges of the whole scene. Ignore any buttons over the picture."
             val automatic = !editing && suggestion.canFollowBorders
             guidance.text = buildString {
                 if (recipient == null) {
@@ -241,13 +270,14 @@ internal class CropSetup(
                     return@buildString
                 }
                 when {
-                    editing -> append("Your watch will use this fixed area, even if you change the photo’s aspect ratio.")
-                    !automatic -> append("“Looks right” saves a fixed frame that won’t resize automatically.")
-                    suggestion == Crop() -> append("The whole screen is selected. “Looks right” lets the frame follow black borders if they appear.")
-                    else -> append("“Looks right” lets the frame follow the preview’s black borders as you turn the phone or switch from 4:3 to 16:9.")
+                    editing -> append("Your fixed frame rotates with the screen. It stays the same size if you change the photo’s aspect ratio.")
+                    !automatic -> append("Tap “Looks right” to keep this fixed frame. It rotates with the screen.")
+                    suggestion == Crop() -> append("Tap “Looks right” for Auto. It uses the full screen unless it detects black borders.")
+                    else -> append("Tap “Looks right” for Auto. With clear black borders, it can usually follow changes in aspect ratio.")
                 }
                 if (!editing) {
-                    append("\nTap “Adjust” to set the frame manually.")
+                    append("\nTap “Adjust” to set a fixed frame manually.")
+                    if (automatic) append('\n').append(activity.getString(R.string.preview_rotation))
                     append("\nCancel if the scene is missing.")
                 }
                 when {
@@ -271,7 +301,12 @@ internal class CropSetup(
         showFrame(false)
         content.addView(actions)
         screen.setContentView(content)
-        screen.setOnDismissListener { if (dialog === screen) clear() }
+        screen.setOnDismissListener {
+            if (dialog === screen) {
+                ShutterService.log("Preview review dismissed")
+                clear()
+            }
+        }
         dialog = screen
         screen.show()
     }
