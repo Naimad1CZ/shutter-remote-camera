@@ -198,8 +198,12 @@ class MainActivity : Activity() {
         "Android captures just the camera window. The screenshot isn't saved."
     else "Android captures the whole screen, including notifications. The screenshot isn't saved."
 
+    private fun captureTiming(testPhoto: Boolean): String =
+        "Shutter Remote opens the camera and takes a screenshot after $SETUP_DELAY_SECONDS seconds" +
+            if (testPhoto) ", just before the test photo." else ". No photo is taken."
+
     private fun previewInstructions(): String =
-        "You have $SETUP_DELAY_SECONDS seconds to set the camera’s aspect ratio. Avoid very dark scenes. " +
+        "You can use that time to aim. Avoid very dark scenes. " +
             "After the buzz or “Screenshot ready” message, return here to check the red frame."
 
     private fun testCard(): LinearLayout {
@@ -223,7 +227,7 @@ class MainActivity : Activity() {
             val note = label(previewInstructions() + "\n" + screenshotNote(), 14f, grey).apply { visibility = View.GONE }
             card.addView(note, margins(4))
             includePreview.setOnCheckedChangeListener { _, checked ->
-                explanation.text = if (checked) "The camera opens and Shutter Remote takes a screenshot just before the test photo." else photoOnly
+                explanation.text = if (checked) captureTiming(testPhoto = true) else photoOnly
                 note.visibility = if (checked) View.VISIBLE else View.GONE
                 test.text = if (checked) "Test photo + preview" else "Take test photo"
             }
@@ -253,7 +257,7 @@ class MainActivity : Activity() {
         card.addView(previewGuide, margins(10))
         layoutList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(layoutList, margins(12))
-        card.addView(label("The camera opens for a screenshot only. " + previewInstructions(), 15f, Color.WHITE), margins(10))
+        card.addView(label(captureTiming(testPhoto = false) + " " + previewInstructions(), 15f, Color.WHITE), margins(10))
         card.addView(label(screenshotNote(), 14f, grey), margins(6))
         captureLayout = button("Set up preview", primary = true) { startSetup(SetupAction.PREVIEW_ONLY) }
         card.addView(captureLayout, margins(12))
@@ -302,7 +306,7 @@ class MainActivity : Activity() {
             .setMessage(getString(R.string.preview_rotation) + " If you have a layout for the new orientation, the phone uses it first.\n\n" +
                 "Auto uses black borders to find the preview when you change the aspect ratio. If the borders are unclear, it uses your saved frame. Fixed keeps the area you chose.\n\n" +
                 "The phone looks for the same screenshot size and rotation, then a similar size at that rotation, then a rotated layout. Each dimension must match within $LAYOUT_TOLERANCE_PERCENT%.\n\n" +
-                "Saving at the same size and rotation replaces that layout. A different photo aspect ratio alone doesn't create a new one.")
+                "You can save one layout per screenshot size and screen rotation. If both stay the same, saving a new frame replaces the previous one, even if you switch from 4:3 to 16:9.")
             .setPositiveButton("Got it", null).show()
     }
 
@@ -332,7 +336,11 @@ class MainActivity : Activity() {
             layoutList.addView(row, margins(10))
         }
         if (layouts.isNotEmpty()) {
-            layoutList.addView(label("If the frame no longer fits after you turn the phone or change the aspect ratio, check it again with that setting.", 14f, grey), margins(10))
+            val tip = if (layouts.any { it.automatic })
+                "You can test Auto by turning your phone or changing the camera’s aspect ratio. If the whole scene still fits on your Pebble, you’re all set."
+            else
+                "A fixed frame stays the same when you change the camera’s aspect ratio. If it no longer fits, you can update it below."
+            layoutList.addView(label(tip, 14f, grey), margins(10))
         }
     }
 

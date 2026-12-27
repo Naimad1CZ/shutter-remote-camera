@@ -23,7 +23,7 @@ During setup and live preview, a sampled pixel counts as near-black if its red, 
 
 The step 3 test waits four seconds to let the camera open and give the user time to aim. The optional combined test requests a screenshot first. Once the callback arrives, the app checks that the same camera window is still active and presses the shutter once. If Android blocks the screenshot but the same camera is still active, the shutter test can still run. A timeout or early return cancels the pending action.
 
-Step 4 gives the user the same four seconds to choose an aspect ratio. During that time the app checks the saved camera window every 250 ms. It requests one screenshot once the four seconds have passed, the window ID, bounds and rotation have stayed the same for 1.25 seconds and Android's screenshot cooldown has elapsed. The app gives up after ten seconds. These checks cannot guarantee that a slow camera has finished drawing its first frame.
+Step 4 gives the user the same four seconds to aim. During that time the app checks the saved camera window every 250 ms. It requests one screenshot once the four seconds have passed, the window ID, bounds and rotation have stayed the same for 1.25 seconds and Android's screenshot cooldown has elapsed. The app gives up after ten seconds. These checks cannot guarantee that a slow camera has finished drawing its first frame.
 
 After a successful capture, a **Screenshot ready** message appears over the camera for up to 3.5 seconds while the app analyses the image. It passes touches through to the camera. The setup screenshot stays in memory and expires after two continuous minutes away from Shutter Remote. The review and manual editor have no foreground time limit.
 
@@ -101,7 +101,7 @@ The savings depend on the scene. The host tests also include noisy inputs where 
 ### Android setup
 
 - With three-button navigation enabled, scroll to **Troubleshooting** and tap it. Check the review and editor buttons in portrait and landscape. All controls should stay clear of the system bars.
-- Try both **Test photo + preview** and **Set up preview**. Change the aspect ratio within four seconds. Check that the message appears over the camera, that you can still tap the camera controls and that only the combined test takes a photo.
+- Try both **Test photo + preview** and **Set up preview** with the camera’s existing settings. Check that the message appears over the camera after four seconds, that you can still tap the camera controls and that only the combined test takes a photo.
 - Return to the app immediately after capture. Leave the review open for more than two minutes, then tap **Adjust**. Switch away from the editor for under two minutes and check that your edits survive. Leave again for over two minutes and check that the screenshot expires.
 
 ### Watch preview

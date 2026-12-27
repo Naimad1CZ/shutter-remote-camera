@@ -27,7 +27,7 @@ You can set up preview in the same visit as the test photo, or skip the photo en
 
 ### Check the red frame
 
-1. Use the four seconds to choose the camera's aspect ratio. Avoid very dark scenes. After the buzz or the **Screenshot ready** message, return to Shutter Remote within two minutes. You can take your time once the frame is on screen.
+1. Shutter Remote takes a screenshot after four seconds. You can use that time to aim. Avoid very dark scenes. After the buzz or the **Screenshot ready** message, return to Shutter Remote within two minutes. You can take your time once the frame is on screen.
 2. Check that the automatically detected frame includes exactly just the full scene. If the scene is missing, tap **Cancel**. Your camera may block screenshots.
 3. Choose how to frame the watch preview. **Auto and Fixed both rotate with the screen.** Your camera still takes the original photo.
    - **Looks right** accepts the suggestion. **Auto** uses clear black borders to follow changes in aspect ratio. If the borders are unclear, it uses the saved frame. If the frame spans neither the full width nor the full height of the screenshot, the screen explains that the area will stay fixed.
@@ -36,9 +36,11 @@ You can set up preview in the same visit as the test photo, or skip the photo en
 
 ### Which layout will the watch use?
 
-Start with one layout. If the frame no longer fits after you turn the phone or change the aspect ratio, keep that setting and use **Add or update layout** in step 4. Each diagram shows the saved frame in orange.
+Start with one layout. Once you’ve saved it, you can test **Auto** by turning your phone or changing the camera’s aspect ratio while watching the preview on your Pebble. If the whole scene still fits, you’re all set.
 
-The phone first looks for the same screenshot size and display rotation. Next it tries the closest size at that rotation. Finally it tries rotating another saved layout to fit. Width and height must each match within 3%. If nothing fits, set up a layout for the new screen. Saving again at the same size and rotation replaces that layout. Switching lenses or changing camera modes alone does not create another layout.
+If the frame no longer fits, use **Add or update layout** in step 4 with the camera in that position. Each diagram shows a saved frame in orange. You can save one frame per screenshot size and screen rotation. For example, if those stay the same, saving a **Fixed** frame for 16:9 replaces your 4:3 frame. **Auto** can handle both with one layout when it detects the black borders.
+
+The phone first looks for the same screenshot size and display rotation. Next it tries the closest size at that rotation. Finally it tries rotating another saved layout to fit. Width and height must each match within 3%. If nothing fits, set up a layout for the new screen.
 
 Some cameras keep the interface in portrait when turned sideways. The phone uses its orientation sensor when available to turn the picture on the watch. If the phone is lying flat or the sensor is unavailable, check the orientation on the watch.
 
