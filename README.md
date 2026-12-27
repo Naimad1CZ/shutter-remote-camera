@@ -28,7 +28,7 @@ You can set up preview in the same visit as the test photo, or skip the photo en
 ### Check the red frame
 
 1. Use the four seconds to choose the camera's aspect ratio. Avoid very dark scenes. After the buzz or the **Screenshot ready** message, return to Shutter Remote within two minutes. You can take your time once the frame is on screen.
-2. Check that the red frame matches the edges of **the whole scene**. Ignore any buttons drawn over the picture, even if the picture fills the screen. If the scene is missing, tap **Cancel**. Your camera may block screenshots.
+2. Check that the automatically detected frame includes exactly just the full scene. If the scene is missing, tap **Cancel**. Your camera may block screenshots.
 3. Choose how to frame the watch preview. **Auto and Fixed both rotate with the screen.** Your camera still takes the original photo.
    - **Looks right** accepts the suggestion. **Auto** uses clear black borders to follow changes in aspect ratio. If the borders are unclear, it uses the saved frame. If the frame spans neither the full width nor the full height of the screenshot, the screen explains that the area will stay fixed.
    - **Adjust** lets you drag the edges or corners to resize, drag inside to move, or choose **Full image**. Tap **Save** or **Update** to keep a **Fixed** area, even if you leave the suggestion unchanged. **Back** restores the suggestion.

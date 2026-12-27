@@ -262,7 +262,7 @@ internal class CropSetup(
             title.text = if (editing) "Adjust the preview" else "Does the red frame fit?"
             instruction.text = if (editing)
                 "Drag an edge or corner to resize the frame. Drag inside it to move it." else
-                "Check that the frame matches the edges of the whole scene. Ignore any buttons over the picture."
+                "Check that the automatically detected frame includes exactly just the full scene"
             val automatic = !editing && suggestion.canFollowBorders
             guidance.text = buildString {
                 if (recipient == null) {
@@ -271,13 +271,20 @@ internal class CropSetup(
                 }
                 when {
                     editing -> append("Your fixed frame rotates with the screen. It stays the same size if you change the photo’s aspect ratio.")
-                    !automatic -> append("Tap “Looks right” to keep this fixed frame. It rotates with the screen.")
-                    suggestion == Crop() -> append("Tap “Looks right” for Auto. It uses the full screen unless it detects black borders.")
-                    else -> append("Tap “Looks right” for Auto. With clear black borders, it can usually follow changes in aspect ratio.")
+                    !automatic -> append("Tap “Looks right” to keep this fixed frame.")
+                    else -> {
+                        append("Tap “Looks right” to use automatic detection. ")
+                        if (suggestion == Crop()) {
+                            append("The app uses the whole screen unless it finds black borders around the preview.")
+                        } else {
+                            append("The app looks for black borders around the preview. ")
+                            append("In most cases, it finds the right frame even if you change the camera’s aspect ratio.")
+                        }
+                    }
                 }
                 if (!editing) {
-                    append("\nTap “Adjust” to set a fixed frame manually.")
-                    if (automatic) append('\n').append(activity.getString(R.string.preview_rotation))
+                    append("\n\nTap “Adjust” to set the frame manually.")
+                    append("\nEither way, the frame rotates with the screen.")
                     append("\nCancel if the scene is missing.")
                 }
                 when {
