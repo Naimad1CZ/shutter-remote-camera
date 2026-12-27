@@ -132,12 +132,12 @@ class ShutterService : AccessibilityService() {
 
         val node = event.source
         learningUntil = 0L
-        store.cameraPackage = pkg
         if (node == null) {
             log("Tap in $pkg was caught, but the camera did not say which button it was. Use the backup method.")
             vibrate(2)
             return
         }
+        store.cameraPackage = pkg
         val r = Rect().also { node.getBoundsInScreen(it) }
         store.viewId = node.viewIdResourceName
         store.description = node.contentDescription?.toString()
@@ -160,6 +160,8 @@ class ShutterService : AccessibilityService() {
             }
         }, seconds * 1000L + 200)
     }
+
+    fun stopLearning() { learningUntil = 0L }
 
     /** After [delayMs] shows a translucent layer over the camera: wherever you tap is treated as the shutter. */
     fun startTapCalibration(delayMs: Long) {
@@ -226,10 +228,7 @@ class ShutterService : AccessibilityService() {
 
     // ---------- Pressing the shutter ----------
 
-    fun scheduleShutter(delayMs: Long, mode: Mode) {
-        log("Will press the shutter in ${delayMs / 1000} s (${if (mode == Mode.AUTO) "auto" else "by screen position"})")
-        main.postDelayed({ pressShutter(mode) }, delayMs)
-    }
+    internal fun signalPreviewReady() = vibrate(1)
 
     /** Result of the press; this code is sent to the watch. */
     enum class Result(val code: Int) { OK(1), NOT_CAMERA(2), NO_BUTTON(3) }

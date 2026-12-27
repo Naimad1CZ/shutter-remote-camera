@@ -2,5 +2,6 @@
 <resources>
     <string name="app_name">Shutter Remote</string>
     <string name="service_name">Shutter Remote</string>
+    <string name="also_setup_preview">Also set up watch preview</string>
     <string name="service_description">Presses the shutter button in your phone\'s camera when you tap it on your Pebble watch. If you set up preview, it can also capture the camera screen and send the selected area to your watch via the Pebble app. On Android 11–13 this uses a whole-screen screenshot.</string>
 </resources>

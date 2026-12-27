@@ -6,6 +6,8 @@ fun main() {
     val inverted = PreviewLayout(1080, 2400, 2)
     val right = PreviewLayout(2400, 1080, 3)
     val layouts = listOf(portrait, left, inverted, right)
+    check(portrait.title == "Portrait · 0°" && portrait.sizeLabel == "1080 × 2400")
+    check(left.title == "Landscape · 90°" && right.title == "Landscape · 270°")
     val crops = listOf(
         Crop(0.125f, 0.25f, 0.75f, 0.625f),
         Crop(0.25f, 0.25f, 0.625f, 0.875f),
@@ -34,6 +36,18 @@ fun main() {
     check(left.copy(width = 2380).resolveCrop(calibrated) == landscapeOverride)
     check(portrait.resolveCrop(calibrated) == crops[0])
     check(unfolded.resolveCrop(calibrated) == Crop())
+
+    // The rules shown under "How layouts are chosen" must match the runtime lookup.
+    // 3% is inclusive on both axes. Prefer same rotation even when a rotated crop
+    // would fit exactly, then fall back to the rotated one outside that tolerance.
+    val slightlySmaller = PreviewLayout(2400, 1000, 1)
+    val alternatives = listOf(SavedCrop(PreviewLayout(1030, 2400, 0), crops[0]),
+        SavedCrop(slightlySmaller, landscapeOverride))
+    check(PreviewLayout(2400, 1030, 1).resolveCrop(alternatives) == landscapeOverride)
+    check(PreviewLayout(2400, 1031, 1).resolveCrop(alternatives) == crops[1])
+    check(PreviewLayout(2473, 1000, 1).resolveCrop(alternatives) == null)
+    val closest = SavedCrop(PreviewLayout(2390, 1020, 1), Crop())
+    check(PreviewLayout(2400, 1030, 1).resolveCrop(alternatives + closest) == closest.crop)
 
     check(deviceQuarterTurn(-1, null) == null)
     check(deviceQuarterTurn(358, 3) == 0)

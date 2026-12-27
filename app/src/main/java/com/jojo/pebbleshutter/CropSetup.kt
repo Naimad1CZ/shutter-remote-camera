@@ -18,8 +18,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlin.math.roundToInt
 
-/** A single, explicitly requested setup screenshot. Never put it in saved state, files or Recents. */
-class CropSetup(private val activity: Activity, private val store: Store, private val onChanged: () -> Unit) {
+internal enum class SetupAction(val testPhoto: Boolean, val screenshot: Boolean) {
+    TEST_ONLY(true, false),
+    TEST_AND_PREVIEW(true, true),
+    PREVIEW_ONLY(false, true)
+}
+
+/** A single user-initiated test or calibration. Never persist the setup image. */
+internal class CropSetup(
+    private val activity: Activity,
+    private val store: Store,
+    private val onTest: (ShutterService.Result) -> Unit,
+    private val onChanged: () -> Unit
+) {
     private val handler = Handler(Looper.getMainLooper())
     private var resumed = false
     private var session = 0
@@ -30,59 +41,101 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
     private var dialog: Dialog? = null
     private var error: String? = null
 
-    fun start(pkg: String) {
+    private var waitingForCamera = false
+
+    fun start(pkg: String, service: ShutterService, action: SetupAction) {
         clear()
         val id = session
         camera = pkg
+        waitingForCamera = true
         val started = SystemClock.elapsedRealtime()
-        expiresAt = started + 124_000
-        handler.postDelayed({ fail("Preview setup expired. Please try again.") }, 124_000)
-        handler.postDelayed({
-            if (SystemClock.elapsedRealtime() - started > 10_000) {
-                fail("Preview setup was interrupted. Please try again.")
-                return@postDelayed
+        val deadline = started + if (action.testPhoto) 7_000 else 10_000
+        expiresAt = deadline
+        handler.postDelayed({ fail("Camera setup timed out. Please try again.") }, deadline - started)
+
+        fun valid() = id == session && waitingForCamera && !resumed &&
+            SystemClock.elapsedRealtime() < deadline && ShutterService.instance === service &&
+            store.isSetUp && store.cameraPackage == pkg
+
+        var lastWindow: CameraWindow? = null
+        var visibleSince = 0L
+        fun checkCamera() {
+            if (session != id) return
+            if (!valid()) return fail("Setup interrupted. Keep the saved camera open and try again.")
+            if (!action.screenshot) {
+                // A shutter-only test also works on Android 8–10, without a screenshot.
+                clear()
+                onTest(service.pressShutter())
+                return
             }
-            val service = ShutterService.instance
-            if (service == null || !store.isSetUp || store.cameraPackage != pkg) {
-                fail("Check the service and saved camera, then try again.")
-                return@postDelayed
-            }
+
             val window = service.cameraWindow(pkg)
-            if (window == null) {
-                fail(OPEN_CAMERA)
-                return@postDelayed
+            if (!action.testPhoto) {
+                // Give a newly opened camera time to draw the viewfinder. Restart this
+                // short wait if it changes orientation while the camera is opening.
+                val now = SystemClock.uptimeMillis()
+                if (window != lastWindow) {
+                    lastWindow = window
+                    visibleSince = now
+                }
+                if (window == null || now - visibleSince < 1_250 || now < service.nextCaptureAt) {
+                    handler.postDelayed(::checkCamera, 250)
+                    return
+                }
             }
+            if (window == null) return fail(OPEN_CAMERA)
             service.captureCamera(pkg, window) { bitmap, reason ->
                 if (session != id) {
                     bitmap?.recycle()
                     return@captureCamera
                 }
+                if (!valid() || service.cameraWindow(pkg) != window) {
+                    bitmap?.recycle()
+                    fail("Camera changed. Keep it open in the same position and try again.")
+                    return@captureCamera
+                }
+                waitingForCamera = false
+                handler.removeCallbacksAndMessages(null)
+                // Only fire after capture completes. Otherwise the screenshot could
+                // contain the shutter animation or the camera's photo review.
+                if (action.testPhoto) onTest(service.pressShutter())
                 if (bitmap == null) {
                     fail(reason ?: "Could not capture the camera preview.")
                     return@captureCamera
                 }
-                Dispatchers.Default.asExecutor().execute {
-                    // Scaling first can erase a one-pixel black separator between the scene and controls.
-                    val layout = PreviewLayout(bitmap.width, bitmap.height, window.rotation)
-                    val suggestion = detectCrop(bitmap.width, bitmap.height, bitmap::getPixel)
-                    val scale = minOf(1f, 960f / maxOf(bitmap.width, bitmap.height))
-                    val image = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
-                        (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
-                    if (image !== bitmap) bitmap.recycle()
-                    activity.runOnUiThread {
-                        if (session != id) image.recycle() else {
-                            pending = Calibration(image, layout, suggestion)
-                            if (resumed) showPending() else toast("Return to Shutter Remote to check the red rectangle.")
-                        }
-                    }
+                expiresAt = SystemClock.elapsedRealtime() + 120_000
+                handler.postDelayed({ fail("Preview setup expired. Please try again.") }, 120_000)
+                if (!action.testPhoto) service.signalPreviewReady()
+                prepareEditor(id, bitmap, window.rotation)
+            }
+        }
+        // Only a test photo needs an aiming countdown.
+        handler.postDelayed(::checkCamera, if (action.testPhoto) 4_000L else 250L)
+    }
+
+    private fun prepareEditor(id: Int, bitmap: Bitmap, rotation: Int) {
+        Dispatchers.Default.asExecutor().execute {
+            // Scaling first can erase a one-pixel black separator between the scene and controls.
+            val layout = PreviewLayout(bitmap.width, bitmap.height, rotation)
+            val suggestion = detectCrop(bitmap.width, bitmap.height, bitmap::getPixel)
+            val scale = minOf(1f, 960f / maxOf(bitmap.width, bitmap.height))
+            val image = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
+            if (image !== bitmap) bitmap.recycle()
+            activity.runOnUiThread {
+                if (session != id) image.recycle() else {
+                    pending = Calibration(image, layout, suggestion)
+                    if (resumed) showPending() else toast("Screenshot ready. Return to Shutter Remote.")
                 }
             }
-        }, 4_000)
+        }
     }
 
     fun resume() {
         resumed = true
-        if (camera != null && SystemClock.elapsedRealtime() >= expiresAt) {
+        if (waitingForCamera) {
+            fail("Setup cancelled. Keep the camera open until the test or screenshot finishes.")
+        } else if (camera != null && SystemClock.elapsedRealtime() >= expiresAt) {
             fail("Preview setup expired. Please try again.")
         } else {
             error?.let { toast(it) }
@@ -95,6 +148,7 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
 
     fun clear() {
         session++
+        waitingForCamera = false
         handler.removeCallbacksAndMessages(null)
         dialog?.setOnDismissListener(null)
         dialog?.dismiss()
@@ -111,7 +165,7 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
         clear()
         if (resumed) toast(reason) else {
             error = reason
-            toast("Return to Shutter Remote to retry preview setup.")
+            toast("Return to Shutter Remote to check setup.")
         }
     }
 
@@ -124,6 +178,8 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
             return
         }
         val recipient = previewRecipient(activity)
+        val switchingApp = store.previewEnabled && store.previewRecipient != recipient
+        val replacing = !switchingApp && store.previewLayouts.any { it.layout == layout }
         val editor = CropView(activity, image, suggestion)
         val screen = Dialog(activity, android.R.style.Theme_Material_NoActionBar)
         screen.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -139,22 +195,32 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
             setTextColor(Color.WHITE)
             setPadding(pad, pad / 2, pad, pad / 2)
         }
-        content.addView(hint("Drag the red edges around the full viewfinder. Cancel if the scene is missing."))
+        val title = if (replacing) "Update layout" else "New layout"
+        content.addView(hint("$title  ·  ${layout.title}  ·  ${layout.sizeLabel}").apply {
+            setTextColor(0xFFFF7733.toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        content.addView(hint("Keep the suggested frame or drag its edges to fit the full scene. Cancel if the scene is missing."))
         content.addView(editor, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        content.addView(hint(if (recipient == null) "Install a supported Pebble phone app and repeat setup to enable preview."
-            else "Share this crop (${layout.width} × ${layout.height}) and its rotated versions from $pkg with your watch via $recipient."))
+        content.addView(hint(if (recipient == null) "Install a supported Pebble phone app and try again."
+            else (if (switchingApp) "Changing Pebble apps clears the old layouts. " else "") +
+                "Saving lets your watch show the area inside the red frame, including when you rotate the phone.\n$pkg → $recipient").apply { textSize = 13f })
         val actions = LinearLayout(activity)
-        fun action(text: String, enabled: Boolean = true, click: () -> Unit) {
+        fun action(text: String, enabled: Boolean = true, primary: Boolean = false, click: () -> Unit) {
             actions.addView(Button(activity).apply {
                 this.text = text
                 isAllCaps = false
                 isEnabled = enabled
+                if (enabled && primary) {
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFFF5500.toInt())
+                    setTextColor(Color.BLACK)
+                }
                 setOnClickListener { click() }
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
         action("Cancel") { clear() }
         action("Full image") { editor.reset() }
-        action("Save & enable", recipient != null) {
+        action(if (replacing) "Update" else "Save", enabled = recipient != null, primary = true) {
             if (recipient == null || previewRecipient(activity) != recipient ||
                 !store.isSetUp || pkg != store.cameraPackage) {
                 fail("Camera or Pebble app changed. Please repeat setup.")
@@ -162,6 +228,7 @@ class CropSetup(private val activity: Activity, private val store: Store, privat
                 store.savePreviewCrop(pkg, recipient, layout, editor.crop)
                 clear()
                 onChanged()
+                toast("Layout saved. Open your camera and press Down on your Pebble.")
             }
         }
         content.addView(actions)

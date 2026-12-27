@@ -10,27 +10,39 @@ This development branch adds optional preview to [Jojo's Shutter Remote](https:/
 
 1. Install the Android debug APK built from this branch. Shutter control works on Android 8 or later. Preview requires Android 11 or later and a camera app that allows screenshots.
 2. Open [shutter-remote.pbw](watch/shutter-remote.pbw) with the Pebble phone app. Allow the Android companion to communicate with your watch if prompted.
-3. In **Shutter Remote** on the phone, enable its accessibility service. Teach it the camera's shutter button and try a test photo. If Android disables the switch for a sideloaded app, review the app's permissions before choosing **Allow restricted settings** in Android's app info menu.
-4. To use the shutter alone, leave step 4 off. For a live viewfinder, follow the preview setup below.
+3. In **Shutter Remote** on the phone, enable its accessibility service. If Android disables the switch for a sideloaded app, review the app's permissions before choosing **Allow restricted settings** in Android's app info menu.
+4. In step 2 of the app, tap **Open camera** and press the shutter once. This takes a photo and teaches Shutter Remote which button to press. You're ready to use the shutter from your watch.
 
 The development builds share the original Android package name and watch UUID. Android rejects an update signed with another key. If you choose to uninstall the old phone app to test a different build, its setup will be lost. Installing the watch build replaces the original watch app.
 
-## Set up the viewfinder
+## Optional test and watch preview
 
-Step 4 defaults to **Colour when available**. The phone sends a 16-colour preview to Pebble Time 2 and a 1-bit preview to black-and-white watches. Switching watches leaves your preference unchanged. Choose **Always black & white** for smaller transfers on Time 2.
+You can set up preview in the same visit as the test photo, or skip the photo entirely.
 
-**Upgrading from 0.4-preview or earlier?** Your current crop still works in the original orientation. Repeat step 4 once to enable automatic crop rotation. Earlier builds did not save the screen dimensions or rotation. If black and white was selected in an earlier build, choose **Colour when available** to switch to automatic selection.
+| What you want | What to tap | What happens |
+| --- | --- | --- |
+| Test the shutter | Step 3 → **Take test photo** | You have four seconds to aim. The app presses the shutter without requesting a screenshot. |
+| Test and set up preview together | Step 3 → **Also set up watch preview** → **Test photo + preview** | After four seconds, the app takes one screenshot just before pressing the shutter. This avoids capturing the camera's photo review. |
+| Set up preview without a photo | Step 4 → **Set up preview** or **Add or update layout** | The app takes one screenshot once the camera window settles. Return after the buzz or the **Screenshot ready** message. |
 
-1. In step 4, tap **Open camera and capture preview**. Point the phone at a bright, detailed scene and leave the camera open for four seconds.
-2. Return to Shutter Remote within two minutes. Check that the suggested red rectangle includes **all four corners of the scene**. Dark parts of the scene can be mistaken for camera controls. Drag edges or corners to resize it, drag inside it to move it, or tap **Full image** to start over. If the scene is black even though the controls are visible, cancel. Your camera may block capture.
-3. Check the camera and Pebble app package names, then tap **Save & enable**. Reopen the camera and keep the phone awake and unlocked.
-4. Press **Down** on the watch. If the camera is closed, you have 10 seconds to open it. Press **Down** again to stop waiting. The whole selected area fits on the screen. Black bars at the sides or above and below preserve the framing.
+### Check the red frame
 
-### Rotating the phone
+1. Aim at a bright, detailed scene and keep your camera open until the test or screenshot finishes. Return to Shutter Remote within two minutes.
+2. Check that the red rectangle includes **all four corners of the scene**. Drag its edges or corners to resize it, drag inside it to move it, or tap **Full image** to include the whole screenshot. If the scene is black even though the controls are visible, cancel. Your camera may block capture.
+3. Check the camera and Pebble app names. Tap **Save** for a new layout or **Update** to replace an existing one. The app saves the final rectangle whether you adjusted it or accepted the suggestion. Detection runs only during setup. The rectangle affects only the watch preview.
+4. Keep the phone unlocked with the camera open. Press **Down** on your watch. If the camera is closed, you have 10 seconds to open it. Press **Down** again to stop waiting. Black bars preserve the entire selected area.
 
-The saved rectangle follows the display when you rotate the phone. For cameras that lock the screen in portrait, the phone uses its orientation sensor when available to turn the picture on the watch. If the phone is lying flat or sensor readings are unavailable, check the orientation on the watch.
+### Which layout will the watch use?
 
-If the controls move differently or you use another screen on a foldable, **repeat step 4 in that layout**. You can save several rectangles. Shutter Remote picks the matching one automatically. Saving again at the same screenshot size and display rotation replaces that rectangle, including when you change the camera's aspect ratio.
+Start with one layout. If the controls move when you turn the phone or unfold it, use **Add or update layout** in that position. Step 4 shows your saved layouts. The orange area in each diagram is the part sent to the watch.
+
+The phone first looks for the same screenshot size and display rotation. Next it tries the closest size at that rotation. Finally it tries rotating another saved layout to fit. Width and height must each match within 3%. If nothing fits, set up a layout for the new screen. Saving again at the same size and rotation replaces that layout. Switching lenses or changing camera modes alone does not create another layout.
+
+Some cameras keep the interface in portrait when turned sideways. The phone uses its orientation sensor when available to turn the picture on the watch. If the phone is lying flat or the sensor is unavailable, check the orientation on the watch.
+
+**Upgrading from 0.4-preview or earlier?** Your current rectangle still works in its original orientation. Repeat step 4 once for automatic crop rotation. Layouts saved in 0.5-preview already include this information.
+
+Under **Preview settings**, **Colour when available** sends 16 colours to Pebble Time 2 and a 1-bit preview to monochrome watches. Select **Always black & white** for smaller transfers on Time 2.
 
 ## Watch controls
 
@@ -46,7 +58,7 @@ Preview starts off. When enabled it keeps updating through the countdown, pauses
 
 - On Android 14 and later, Shutter Remote requests a screenshot of the camera window. Android 11–13 capture the whole display. The app checks for the saved camera and rejects other visible app windows, but notifications and overlays can still appear inside the selected area.
 - The setup image stays in memory. Shutter Remote saves the crop coordinates, screenshot dimensions, display rotation, camera and Pebble app names and colour preference. It sends cropped images via the Pebble phone app only in response to watch requests. A camera's built-in photo review or menus could appear inside the crop.
-- Press **Down** again or close the watch app to stop requesting frames. In step 4, **Turn off and forget preview** revokes consent and clears all saved layouts. Changing the saved camera also clears them.
+- Press **Down** again or close the watch app to stop requesting frames. In step 4, **Preview settings → Turn off preview and forget layouts** revokes consent and clears all saved layouts. Changing the saved camera also clears them.
 - Repeat setup after switching Pebble phone apps. If capture is blocked or the watch cannot receive large messages, shutter control remains available. Try black and white if colour transfers are slow.
 
 ## Build and test

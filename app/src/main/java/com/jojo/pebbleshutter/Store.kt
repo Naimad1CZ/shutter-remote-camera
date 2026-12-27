@@ -28,7 +28,10 @@ class Store(context: Context) {
 
     private fun savedCrops() = prefs.getStringSet("previewLayouts", null).orEmpty().mapNotNull(SavedCrop::decode)
 
-    val previewLayoutCount: Int get() = savedCrops().size
+    internal val previewLayouts: List<SavedCrop>
+        get() = if (previewEnabled) savedCrops().sortedWith(
+            compareBy({ it.layout.rotation }, { it.layout.width }, { it.layout.height })
+        ) else emptyList()
 
     internal fun savePreviewCrop(pkg: String, recipient: String, layout: PreviewLayout, crop: Crop) {
         if (!isSetUp || cameraPackage != pkg) return

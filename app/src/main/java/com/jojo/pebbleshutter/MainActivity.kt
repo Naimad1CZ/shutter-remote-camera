@@ -1,6 +1,7 @@
 package com.jojo.pebbleshutter
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -15,6 +16,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -23,7 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * The three shutter setup steps, optional watch preview and troubleshooting.
+ * Two required steps, an optional test and the watch preview layouts.
  */
 class MainActivity : Activity() {
 
@@ -37,8 +39,13 @@ class MainActivity : Activity() {
     private lateinit var logView: TextView
     private lateinit var troubleshooting: LinearLayout
     private lateinit var troubleshootingToggle: TextView
+    private lateinit var shutterSteps: LinearLayout
+    private lateinit var setupToggle: Button
+    private lateinit var testResult: TextView
+    private var editingShutter = false
     private lateinit var cropSetup: CropSetup
-    private lateinit var previewStatus: TextView
+    private lateinit var layoutList: LinearLayout
+    private lateinit var captureLayout: Button
     private lateinit var previewForget: Button
     private lateinit var mono: RadioButton
     private lateinit var color: RadioButton
@@ -47,7 +54,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
-        cropSetup = CropSetup(this, store) { refresh() }
+        cropSetup = CropSetup(this, store, ::showTestResult) { refresh() }
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
 
@@ -57,41 +64,45 @@ class MainActivity : Activity() {
         }
 
         col.addView(label("Shutter Remote", 30f, Color.WHITE, bold = true))
-        col.addView(label("Take photos with your phone's camera from your Pebble.", 16f, grey))
-        status = label("", 16f, orange, bold = true)
-        col.addView(status, margins(top = 16))
+        status = label("", 16f, Color.WHITE)
+        col.addView(status, margins(top = 8))
+        setupToggle = button("", primary = false) {
+            editingShutter = !editingShutter
+            refresh()
+        }
+        col.addView(setupToggle, margins(8))
+        shutterSteps = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(shutterSteps)
 
         // Step 1
-        val step1 = card(1, "Turn on the service", "Find Shutter Remote in the list and switch it on. This lets the app press the camera button for you.")
-        step1.addView(button("Open settings", primary = true) {
+        val step1 = card(1, "Allow access", "In Accessibility, select Shutter Remote and turn it on. This lets your watch press the camera shutter.")
+        step1.addView(button("Open Accessibility", primary = true) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }, margins(top = 12))
-        step1.addView(button("The switch is greyed out?", primary = false) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }, margins(top = 8))
-        step1.addView(label("Tap ⋮ in the top corner and choose \"Allow restricted settings\", then try again.", 13f, grey), margins(top = 6))
-        col.addView(step1, margins(top = 20))
+        step1.addView(button("Switch greyed out?", primary = false) {
+            AlertDialog.Builder(this).setTitle("Allow restricted settings")
+                .setMessage("In App info, tap ⋮ and choose Allow restricted settings. Then return to Accessibility and turn on Shutter Remote.")
+                .setPositiveButton("Open App info") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }.setNegativeButton("Cancel", null).show()
+        }, margins(top = 4))
+        shutterSteps.addView(step1, margins(top = 16))
 
         // Step 2
-        val step2 = card(2, "Show it the shutter button", "Your camera opens. Press its shutter button once yourself, and the app remembers where it is.")
-        step2.addView(button("Set up the button", primary = true) {
-            withService { it.startLearning(30); openCamera() }
+        val step2 = card(2, "Set the shutter button", "Tap the shutter once in your camera. This takes a photo and shows Shutter Remote which button to press. Then return here.")
+        step2.addView(button("Open camera", primary = true) {
+            withService {
+                if (openCamera()) {
+                    testResult.visibility = View.GONE
+                    setBadge(badges[2], 3, false)
+                    it.startLearning(30)
+                }
+            }
         }, margins(top = 12))
-        col.addView(step2, margins(top = 12))
+        shutterSteps.addView(step2, margins(top = 12))
 
-        // Step 3
-        val step3 = card(3, "Try it", "The camera opens and takes a photo after 4 seconds.")
-        step3.addView(button("Take a test photo", primary = true) {
-            withService { it.scheduleShutter(4000, ShutterService.Mode.AUTO); openCamera() }
-        }, margins(top = 12))
-        col.addView(step3, margins(top = 12))
-
+        col.addView(testCard(), margins(top = 12))
         col.addView(previewCard(), margins(top = 12))
-
-        col.addView(
-            label("Then open Shutter Remote on your watch and press the middle button. The phone screen must be on and unlocked.", 14f, grey),
-            margins(top = 20)
-        )
 
         // Troubleshooting (hidden until tapped)
         troubleshootingToggle = label("Troubleshooting  ▾", 15f, orange, bold = true).apply {
@@ -108,14 +119,20 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         troubleshooting.addView(label("If the button is not found, tap the spot yourself.", 13f, grey), margins(top = 8))
-        troubleshooting.addView(button("Backup method: tap the shutter spot", primary = false) {
-            withService { it.startTapCalibration(3000); openCamera() }
+        troubleshooting.addView(button("Set shutter position manually", primary = false) {
+            withService { if (openCamera()) it.startTapCalibration(3000) }
         }, margins(top = 8))
-        troubleshooting.addView(button("Forget the saved button", primary = false) {
-            cropSetup.clear()
-            store.clear()
-            ShutterService.log("Saved button removed")
-            refresh()
+        troubleshooting.addView(button("Forget shutter and layouts", primary = false) {
+            AlertDialog.Builder(this).setTitle("Reset Shutter Remote?")
+                .setMessage("This removes your shutter button and all preview layouts.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Reset") { _, _ ->
+                    cropSetup.clear()
+                    store.clear()
+                    testResult.visibility = View.GONE
+                    setBadge(badges[2], 3, false)
+                    ShutterService.log("Saved button removed")
+                    refresh()
+                }.show()
         }, margins(top = 8))
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(button("Copy log", primary = false) {
@@ -141,6 +158,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        ShutterService.instance?.stopLearning()
         ShutterService.onLogChanged = { refresh() }
         refresh()
         cropSetup.resume()
@@ -157,78 +175,172 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun previewCard(): LinearLayout {
-        val privacy = when {
-            Build.VERSION.SDK_INT < 30 -> "Watch preview needs Android 11 or newer. The shutter works without it."
-            Build.VERSION.SDK_INT < 34 -> "Android captures the whole display while the saved camera is open. Notifications and overlays could appear in the crop."
-            else -> "Android captures only the saved camera window while it is open."
+    private fun startSetup(action: SetupAction) {
+        withService { service ->
+            val pkg = store.cameraPackage
+            if (pkg == null || !store.isSetUp) {
+                Toast.makeText(this, "Set the shutter button in step 2 first.", Toast.LENGTH_LONG).show()
+            } else if (openCamera(pkg)) {
+                if (action.testPhoto) {
+                    testResult.visibility = View.GONE
+                    setBadge(badges[2], 3, false)
+                }
+                cropSetup.start(pkg, service, action)
+            }
         }
-        val card = card(4, "Watch preview (optional)", privacy)
-        if (Build.VERSION.SDK_INT < 30) return card
-        card.addView(label("After saving the crop, press Down on your Pebble to toggle preview. Screenshots stay in memory and are never saved.", 14f, grey), margins(8))
-        previewStatus = label("", 14f, Color.WHITE, bold = true)
-        card.addView(previewStatus, margins(12))
+    }
+
+    private fun screenshotNote(): String = if (Build.VERSION.SDK_INT >= 34)
+        "Android captures just the camera window. The screenshot isn't saved."
+    else "Android captures the whole screen, including notifications. The screenshot isn't saved."
+
+    private fun testCard(): LinearLayout {
+        val card = card(3, "Test the shutter", "The camera opens. You have 4 seconds to aim before it takes a photo.")
+        val includePreview = CheckBox(this).apply {
+            setText(R.string.also_setup_preview)
+            minHeight = dp(44)
+            setTextColor(Color.WHITE)
+            isSaveEnabled = false
+        }
+        val test = button("Take test photo", primary = true) {
+            val action = if (includePreview.isChecked) SetupAction.TEST_AND_PREVIEW else SetupAction.TEST_ONLY
+            includePreview.isChecked = false
+            startSetup(action)
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            card.addView(includePreview, margins(6))
+            val note = label("We'll take one screenshot just before the photo. Return here to check the red frame. " +
+                screenshotNote(), 14f, grey).apply { visibility = View.GONE }
+            card.addView(note, margins(4))
+            includePreview.setOnCheckedChangeListener { _, checked ->
+                note.visibility = if (checked) View.VISIBLE else View.GONE
+                test.text = if (checked) "Test photo + preview" else "Take test photo"
+            }
+        }
+        card.addView(test, margins(10))
+        testResult = label("", 14f, Color.WHITE).apply { visibility = View.GONE }
+        card.addView(testResult, margins(8))
+        return card
+    }
+
+    private fun showTestResult(result: ShutterService.Result) {
+        testResult.text = when (result) {
+            ShutterService.Result.OK -> "Shutter pressed. Check your camera roll for the test photo."
+            ShutterService.Result.NO_BUTTON -> "Couldn't press the shutter. Repeat step 2 or try Troubleshooting."
+            ShutterService.Result.NOT_CAMERA -> "Test cancelled. Keep your saved camera open until the photo is taken."
+        }
+        testResult.visibility = View.VISIBLE
+        setBadge(badges[2], 3, result == ShutterService.Result.OK)
+    }
+
+    private fun previewCard(): LinearLayout {
+        if (Build.VERSION.SDK_INT < 30) {
+            return card(4, "Watch preview", "Preview needs Android 11 or later. You can still use the shutter.")
+        }
+        val card = card(4, "Watch preview", "A layout tells the watch which part of the camera screen to show. Start with one. You can save more for landscape or a different screen.")
+        layoutList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(layoutList, margins(12))
+        card.addView(label("Hold the phone the way you'll shoot and aim at a bright scene. Return here after the buzz or “Screenshot ready” message.", 15f, Color.WHITE), margins(14))
+        card.addView(label("This takes a screenshot without taking a photo. " + screenshotNote(), 14f, grey), margins(6))
+        captureLayout = button("Set up preview", primary = true) { startSetup(SetupAction.PREVIEW_ONLY) }
+        card.addView(captureLayout, margins(12))
+        card.addView(button("How layouts are chosen", primary = false) { explainLayouts() }, margins(8))
+
+        val options = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        card.addView(button("Preview settings  ▾", primary = false) { toggle ->
+            val show = options.visibility != View.VISIBLE
+            options.visibility = if (show) View.VISIBLE else View.GONE
+            (toggle as Button).text = if (show) "Preview settings  ▴" else "Preview settings  ▾"
+        }, margins(6))
+        card.addView(options)
         fun option(title: String) = RadioButton(this).apply {
             id = View.generateViewId()
             text = title
             setTextColor(Color.WHITE)
         }
-        color = option("Colour when available · 16 colours")
-        mono = option("Always black & white · smaller frames")
-        // Refreshing or restoring the screen must not turn a default into a saved choice.
+        color = option("Colour when available")
+        mono = option("Always black & white")
         color.setOnClickListener { store.previewColor = true }
         mono.setOnClickListener { store.previewColor = false }
-        card.addView(RadioGroup(this).apply {
+        options.addView(RadioGroup(this).apply {
             addView(color)
             addView(mono)
-        }, margins(8))
-        card.addView(label("Monochrome watches always receive black and white.", 14f, grey), margins(8))
-        card.addView(label("The crop rotates with the display. If the controls move or you use another screen, repeat setup in that layout to save a separate crop.", 14f, grey), margins(8))
-        card.addView(label("Point at a bright scene. Hold the phone in the desired orientation for 4 seconds, then return here to check the red rectangle.", 14f, grey), margins(8))
-        card.addView(button("Open camera and capture preview", primary = true) {
-            withService {
-                val pkg = store.cameraPackage
-                if (!store.isSetUp || pkg == null) {
-                    Toast.makeText(this, "Set up the shutter button first (step 2)", Toast.LENGTH_LONG).show()
-                } else if (openCamera(pkg)) {
-                    cropSetup.start(pkg)
-                }
-            }
-        }, margins(12))
-        previewForget = button("Turn off and forget preview", primary = false) {
-            cropSetup.clear()
-            store.forgetPreview()
-            refresh()
+        })
+        options.addView(label("Colour uses 16 colours per frame. Black and white sends less data and is automatic on monochrome watches.", 14f, grey), margins(6))
+        previewForget = button("Turn off preview and forget layouts", primary = false) {
+            AlertDialog.Builder(this).setTitle("Forget all preview layouts?")
+                .setMessage("The shutter will still work. You'll need to set up preview again.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Forget layouts") { _, _ ->
+                    cropSetup.clear()
+                    store.forgetPreview()
+                    refresh()
+                }.show()
         }
-        card.addView(previewForget, margins(8))
+        options.addView(previewForget, margins(8))
         return card
+    }
+
+    private fun explainLayouts() {
+        AlertDialog.Builder(this).setTitle("How layouts are chosen")
+            .setMessage("The phone picks a layout for each preview frame.\n\n" +
+                "1. Look for the same screenshot size and display rotation.\n\n" +
+                "2. Try the closest size at the same rotation.\n\n" +
+                "3. Try rotating another saved layout to fit.\n\n" +
+                "Width and height must each be within $LAYOUT_TOLERANCE_PERCENT%. If nothing fits, add a layout for that screen.\n\n" +
+                "Saving the same size and rotation replaces that layout. Changing lenses or photo modes alone doesn't create a new one.\n\n" +
+                "Detection only suggests the red frame during setup. The watch uses the area you save, whether you adjust it or leave it as is.")
+            .setPositiveButton("Got it", null).show()
+    }
+
+    private fun showLayouts(enabled: Boolean) {
+        val layouts = store.previewLayouts
+        val state = enabled to layouts
+        if (layoutList.tag == state) return
+        layoutList.tag = state
+        layoutList.removeAllViews()
+        val title = when {
+            !enabled -> "No layouts saved"
+            layouts.isEmpty() -> "Set up preview again to enable rotation."
+            layouts.size == 1 -> "1 saved layout"
+            else -> "${layouts.size} saved layouts"
+        }
+        layoutList.addView(label(title, 15f, Color.WHITE, bold = true))
+        for (saved in layouts) {
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(LayoutThumbnail(this, saved), LinearLayout.LayoutParams(dp(54), dp(44)))
+            row.addView(label("${saved.layout.title}\n${saved.layout.sizeLabel} px", 14f, Color.WHITE),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(14) })
+            layoutList.addView(row, margins(10))
+        }
+        if (layouts.isNotEmpty()) {
+            layoutList.addView(label("Your phone picks a layout automatically. Saving at the same size and rotation replaces that layout.", 14f, grey), margins(10))
+        }
+        captureLayout.text = if (layouts.isEmpty()) "Set up preview" else "Add or update layout"
     }
 
     private fun refresh() {
         val serviceOn = ShutterService.instance != null
         val setUp = store.isSetUp
+        val ready = serviceOn && setUp
+        val preview = Build.VERSION.SDK_INT >= 30 && store.previewEnabled
+        setupToggle.visibility = if (ready) View.VISIBLE else View.GONE
+        setupToggle.text = if (editingShutter) "Hide shutter setup  ▴" else "Show shutter setup  ▾"
+        shutterSteps.visibility = if (ready && !editingShutter) View.GONE else View.VISIBLE
         setBadge(badges[0], 1, serviceOn)
         setBadge(badges[1], 2, setUp)
-        setBadge(badges[2], 3, false)
         if (Build.VERSION.SDK_INT >= 30) {
-            val enabled = store.previewEnabled
-            setBadge(badges[3], 4, enabled)
-            previewForget.visibility = if (enabled) View.VISIBLE else View.GONE
-            previewStatus.text = if (enabled) {
-                val count = store.previewLayoutCount
-                val layouts = when (count) {
-                    0 -> "Repeat setup once to enable rotation."
-                    1 -> "1 layout saved"
-                    else -> "$count layouts saved"
-                }
-                "Preview enabled via ${store.previewRecipient}\n$layouts"
-            } else "Preview off · ${store.cameraPackage ?: "Set up the shutter first"}"
+            setBadge(badges[3], 4, preview)
+            previewForget.visibility = if (preview) View.VISIBLE else View.GONE
+            showLayouts(preview)
             (if (store.previewColor) color else mono).isChecked = true
         }
         status.text = when {
-            !serviceOn -> "Let's get started — begin with step 1."
-            !setUp -> "Nice. Now step 2."
-            else -> "All set. Try step 3, then use your watch."
+            !ready -> "Steps 1 and 2 set up the shutter. The test photo and watch preview are optional."
+            else -> "Keep your phone unlocked with the camera open. On your Pebble, press Middle to shoot or Up for the timer." +
+                if (preview) " Press Down to toggle preview." else ""
         }
         logView.text = ShutterService.logText().ifEmpty { "Nothing yet" }
     }
@@ -293,8 +405,9 @@ class MainActivity : Activity() {
         setBadge(badge, number, false)
         head.addView(badge, LinearLayout.LayoutParams(dp(32), dp(32)))
         head.addView(label(title, 18f, Color.WHITE, bold = true), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(12) })
+        if (number >= 3) head.addView(label("Optional", 13f, grey))
         box.addView(head)
         box.addView(label(hint, 14f, grey), margins(top = 10))
         return box

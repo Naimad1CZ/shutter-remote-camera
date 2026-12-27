@@ -3,7 +3,16 @@ package com.jojo.pebbleshutter
 import kotlin.math.abs
 
 /** Dimensions of the actual camera screenshot. Rotation is the Android Surface rotation (0..3). */
-internal data class PreviewLayout(val width: Int, val height: Int, val rotation: Int)
+internal data class PreviewLayout(val width: Int, val height: Int, val rotation: Int) {
+    val title: String get() = when {
+        height > width -> "Portrait"
+        width > height -> "Landscape"
+        else -> "Square"
+    } + " · ${rotation * 90}°"
+    val sizeLabel: String get() = "$width × $height"
+}
+
+internal const val LAYOUT_TOLERANCE_PERCENT = 3
 
 /** Only user-confirmed layouts are persisted. Positions are fractions of the unscaled screenshot. */
 internal data class SavedCrop(val layout: PreviewLayout, val crop: Crop) {
@@ -44,7 +53,7 @@ internal fun PreviewLayout.resolveCrop(saved: List<SavedCrop>): Crop? {
         val w = if (turns % 2 == 0) other.width else other.height
         val h = if (turns % 2 == 0) other.height else other.width
         val difference = maxOf(abs(width - w).toDouble() / w, abs(height - h).toDouble() / h)
-        if (difference > 0.03) continue
+        if (difference > LAYOUT_TOLERANCE_PERCENT / 100.0) continue
         val score = difference + if (turns == 0) 0.0 else 1.0
         if (score < bestScore) {
             bestScore = score
