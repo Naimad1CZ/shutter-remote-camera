@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.ceil
 
-/** Mirror PebbleKit's automatic first eligible companion. The user confirms this name in setup. */
+/** Match PebbleKit's first eligible companion and bind the saved layout to that recipient. */
 internal fun previewRecipient(context: Context): String? =
     DefaultPebbleAndroidAppPicker.getInstance(context).getAllEligibleApps().firstOrNull()
 

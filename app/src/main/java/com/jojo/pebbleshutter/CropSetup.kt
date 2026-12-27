@@ -9,7 +9,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -182,7 +181,6 @@ internal class CropSetup(
         val replacing = !switchingApp && store.previewLayouts.any { it.layout == layout }
         val editor = CropView(activity, image, suggestion)
         val screen = Dialog(activity, android.R.style.Theme_Material_NoActionBar)
-        screen.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
@@ -200,11 +198,11 @@ internal class CropSetup(
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         val instruction = hint("")
-        val consent = hint("").apply { textSize = 13f }
+        val guidance = hint("").apply { textSize = 14f }
         content.addView(title)
         content.addView(instruction)
         content.addView(editor, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        content.addView(consent)
+        content.addView(guidance)
         val actions = LinearLayout(activity)
         fun action(text: String, enabled: Boolean = true, primary: Boolean = false, click: () -> Unit) {
             actions.addView(Button(activity).apply {
@@ -227,28 +225,36 @@ internal class CropSetup(
             store.savePreviewCrop(pkg, recipient, layout, editor.crop, automatic)
             clear()
             onChanged()
-            toast("Preview ready. Open your camera and press Down on your Pebble.")
+            Toast.makeText(activity, "Preview saved.", Toast.LENGTH_SHORT).show()
         }
 
         fun showFrame(editing: Boolean) {
             editor.editing = editing
-            val change = when {
-                switchingApp -> "Changing Pebble apps clears the old layouts. "
-                replacing -> "This replaces the saved frame for ${layout.title}. "
-                else -> ""
-            }
             title.text = if (editing) "Adjust the preview" else "Does the red frame fit?"
             instruction.text = if (editing)
-                "Drag an edge to resize or drag inside to move. Include the whole scene." else
-                "Check that the frame includes the full scene and leaves out the camera buttons. Cancel if the scene is missing."
+                "Drag an edge or corner to resize the frame. Drag inside it to move it." else
+                "Check that the automatically detected frame includes the full scene and leaves out the camera buttons."
             val automatic = !editing && suggestion.canFollowBorders
-            val sharing = when {
-                !automatic -> "Your watch will use this fixed area, rotated with the screen."
-                suggestion == Crop() -> "The frame covers the whole screen. Auto can follow black borders when they appear."
-                else -> "Auto follows clear black borders. Your watch may see more than this frame. Choose Adjust to keep a fixed area."
+            guidance.text = buildString {
+                if (recipient == null) {
+                    append("No compatible Pebble app found. Install or enable it, then try again.")
+                    return@buildString
+                }
+                when {
+                    editing -> append("Your watch will use this fixed area, even if you change the photo’s aspect ratio.")
+                    !automatic -> append("“Looks right” saves a fixed frame that won’t resize automatically.")
+                    suggestion == Crop() -> append("The whole screen is selected. “Looks right” lets the frame follow black borders if they appear.")
+                    else -> append("“Looks right” lets the frame follow the preview’s black borders as you turn the phone or switch from 4:3 to 16:9.")
+                }
+                if (!editing) {
+                    append("\nTap “Adjust” to set the frame manually.")
+                    append("\nCancel if the scene is missing.")
+                }
+                when {
+                    switchingApp -> append("\nSaving with a different Pebble app removes all previous layouts.")
+                    replacing && !editing -> append("\nSaving replaces the previous frame.")
+                }
             }
-            consent.text = if (recipient == null) "Install a supported Pebble phone app and try again."
-                else "$change$sharing\n$pkg → $recipient"
             actions.removeAllViews()
             if (editing) {
                 action("Back") { showFrame(false) }

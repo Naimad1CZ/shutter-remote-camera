@@ -12,8 +12,8 @@ android {
         applicationId = "com.jojo.pebbleshutter"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7-preview"
+        versionCode = 8
+        versionName = "0.8-preview"
     }
 
     buildTypes {

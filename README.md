@@ -29,7 +29,7 @@ You can set up preview in the same visit as the test photo, or skip the photo en
 
 1. Aim at a bright, detailed scene and keep your camera open until the test or screenshot finishes. Return to Shutter Remote within two minutes.
 2. Check that the red frame includes **the whole scene** and leaves out the camera buttons where possible. If only the buttons are visible, tap **Cancel**. Your camera may block screenshots.
-3. Check the camera and Pebble app names, then choose how to frame the watch preview. Your camera still takes the original photo.
+3. Choose how to frame the watch preview. Your camera still takes the original photo.
    - **Looks right** accepts the suggestion. In **Auto**, the phone checks for clear black borders on each preview. The area sent to your watch can move, shrink or grow beyond the red frame. If the borders are unclear, it uses the saved frame. If the suggestion is inset both horizontally and vertically, the screen explains that the area will stay fixed.
    - **Adjust** lets you drag the edges or corners to resize, drag inside to move, or choose **Full image**. Tap **Save** or **Update** to keep a **Fixed** area, even if you leave the suggestion unchanged. **Back** restores the suggestion.
 4. Keep the phone unlocked with the camera open. Press **Down** on your watch. If the camera is closed, you have 10 seconds to open it. Press **Down** again to stop waiting. Black bars preserve the entire selected area.
@@ -42,7 +42,7 @@ The phone first looks for the same screenshot size and display rotation. Next it
 
 Some cameras keep the interface in portrait when turned sideways. The phone uses its orientation sensor when available to turn the picture on the watch. If the phone is lying flat or the sensor is unavailable, check the orientation on the watch.
 
-**Upgrading to 0.7-preview?** Existing layouts stay Fixed. To enable Auto for one of them, open step 4, tap **Add or update layout** and choose **Looks right** when the suggested frame fits. If your last setup was in 0.4-preview or earlier, use **Set up preview** to enable rotation.
+**Upgrading from before 0.7-preview?** Older layouts stay Fixed. To enable Auto for one of them, open step 4, tap **Add or update layout** and choose **Looks right** when the suggested frame fits. If your last setup was in 0.4-preview or earlier, use **Set up preview** to enable rotation.
 
 Under **Preview settings**, **Colour when available** sends 16 colours to Pebble Time 2 and a 1-bit preview to monochrome watches. Select **Always black & white** for smaller transfers on Time 2.
 
