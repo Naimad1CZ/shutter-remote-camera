@@ -195,16 +195,16 @@ internal class CropSetup(
             setTextColor(Color.WHITE)
             setPadding(pad, pad / 2, pad, pad / 2)
         }
-        val title = if (replacing) "Update layout" else "New layout"
-        content.addView(hint("$title  ·  ${layout.title}  ·  ${layout.sizeLabel}").apply {
+        val title = hint("").apply {
             setTextColor(0xFFFF7733.toInt())
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        content.addView(hint("Keep the suggested frame or drag its edges to fit the full scene. Cancel if the scene is missing."))
+        }
+        val instruction = hint("")
+        val consent = hint("").apply { textSize = 13f }
+        content.addView(title)
+        content.addView(instruction)
         content.addView(editor, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        content.addView(hint(if (recipient == null) "Install a supported Pebble phone app and try again."
-            else (if (switchingApp) "Changing Pebble apps clears the old layouts. " else "") +
-                "Saving lets your watch show the area inside the red frame, including when you rotate the phone.\n$pkg → $recipient").apply { textSize = 13f })
+        content.addView(consent)
         val actions = LinearLayout(activity)
         fun action(text: String, enabled: Boolean = true, primary: Boolean = false, click: () -> Unit) {
             actions.addView(Button(activity).apply {
@@ -218,19 +218,51 @@ internal class CropSetup(
                 setOnClickListener { click() }
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
-        action("Cancel") { clear() }
-        action("Full image") { editor.reset() }
-        action(if (replacing) "Update" else "Save", enabled = recipient != null, primary = true) {
+        fun save(automatic: Boolean) {
             if (recipient == null || previewRecipient(activity) != recipient ||
                 !store.isSetUp || pkg != store.cameraPackage) {
                 fail("Camera or Pebble app changed. Please repeat setup.")
+                return
+            }
+            store.savePreviewCrop(pkg, recipient, layout, editor.crop, automatic)
+            clear()
+            onChanged()
+            toast("Preview ready. Open your camera and press Down on your Pebble.")
+        }
+
+        fun showFrame(editing: Boolean) {
+            editor.editing = editing
+            val change = when {
+                switchingApp -> "Changing Pebble apps clears the old layouts. "
+                replacing -> "This replaces the saved frame for ${layout.title}. "
+                else -> ""
+            }
+            title.text = if (editing) "Adjust the preview" else "Does the red frame fit?"
+            instruction.text = if (editing)
+                "Drag an edge to resize or drag inside to move. Include the whole scene." else
+                "Check that the frame includes the full scene and leaves out the camera buttons. Cancel if the scene is missing."
+            val automatic = !editing && suggestion.canFollowBorders
+            val sharing = when {
+                !automatic -> "Your watch will use this fixed area, rotated with the screen."
+                suggestion == Crop() -> "The frame covers the whole screen. Auto can follow black borders when they appear."
+                else -> "Auto follows clear black borders. Your watch may see more than this frame. Choose Adjust to keep a fixed area."
+            }
+            consent.text = if (recipient == null) "Install a supported Pebble phone app and try again."
+                else "$change$sharing\n$pkg → $recipient"
+            actions.removeAllViews()
+            if (editing) {
+                action("Back") { showFrame(false) }
+                action("Full image") { editor.reset() }
+                action(if (replacing) "Update" else "Save", enabled = recipient != null, primary = true) {
+                    save(automatic = false)
+                }
             } else {
-                store.savePreviewCrop(pkg, recipient, layout, editor.crop)
-                clear()
-                onChanged()
-                toast("Layout saved. Open your camera and press Down on your Pebble.")
+                action("Cancel") { clear() }
+                action("Adjust") { showFrame(true) }
+                action("Looks right", enabled = recipient != null, primary = true) { save(automatic) }
             }
         }
+        showFrame(false)
         content.addView(actions)
         screen.setContentView(content)
         screen.setOnDismissListener { if (dialog === screen) clear() }

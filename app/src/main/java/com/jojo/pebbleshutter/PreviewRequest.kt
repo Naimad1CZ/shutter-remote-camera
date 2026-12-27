@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.ceil
 
 /** Mirror PebbleKit's automatic first eligible companion. The user confirms this name in setup. */
 internal fun previewRecipient(context: Context): String? =
@@ -56,18 +57,28 @@ internal suspend fun previewFrame(context: Context, token: Byte, displayColor: B
         else -> NO_IMAGE
     })
     val layout = PreviewLayout(image.width, image.height, window.rotation)
-    val crop = store.previewCrop(layout)
+    val framing = store.previewFraming(layout)
     val frame = try {
-        if (crop == null) return error(NEED_SETUP)
+        if (framing == null) return error(NEED_SETUP)
         val turns = previewTurns(window.rotation, service.deviceTurn)
-        val spec = PreviewCodec.frameSpec(crop.width(), crop.height(), displayColor, store.previewColor, turns)
-        withContext(Dispatchers.Default) { encodeFrame(image, crop, spec, token, turns) }
+        val preferColor = store.previewColor
+        withContext(Dispatchers.Default) {
+            val (w, h) = layout
+            val area = framing.forImage(w, h, image::getPixel)
+            // Round outward so the complete viewfinder stays visible.
+            val crop = Rect((area.left * w).toInt(), (area.top * h).toInt(),
+                ceil(area.right * w).toInt(), ceil(area.bottom * h).toInt())
+            if (crop.isEmpty || crop.left < 0 || crop.top < 0 || crop.right > w || crop.bottom > h)
+                return@withContext error(NEED_SETUP)
+            val spec = PreviewCodec.frameSpec(crop.width(), crop.height(), displayColor, preferColor, turns)
+            encodeFrame(image, crop, spec, token, turns)
+        }
     } finally {
         image.recycle()
     }
     // Consent, activity and the selected companion may have changed during capture/encoding.
     if (picker.getCurrentlySelectedApp() != recipient || store.previewRecipient != recipient ||
-        store.previewCrop(layout) != crop) return error(NEED_SETUP)
+        store.previewFraming(layout) != framing) return error(NEED_SETUP)
     if (service.cameraWindow(pkg) != window) return error(NO_CAMERA)
     return frame
 }

@@ -12,9 +12,10 @@ done
 "$tmp/preview_test_bw"
 
 src=app/src/main/java/com/jojo/pebbleshutter
-kotlinc "$src/Crop.kt" "$src/PreviewLayout.kt" "$src/PreviewCodec.kt" \
-    tests/CropTest.kt tests/PreviewLayoutTest.kt tests/PreviewCodecTest.kt \
+kotlinc "$src/Crop.kt" "$src/AdaptiveCrop.kt" "$src/PreviewLayout.kt" "$src/PreviewCodec.kt" \
+    tests/CropTest.kt tests/AdaptiveCropTest.kt tests/PreviewLayoutTest.kt tests/PreviewCodecTest.kt \
     -include-runtime -d "$tmp/tests.jar"
 java -cp "$tmp/tests.jar" com.jojo.pebbleshutter.CropTestKt
+java -cp "$tmp/tests.jar" com.jojo.pebbleshutter.AdaptiveCropTestKt
 java -cp "$tmp/tests.jar" com.jojo.pebbleshutter.PreviewLayoutTestKt
 java -cp "$tmp/tests.jar" com.jojo.pebbleshutter.PreviewCodecTestKt "$tmp/preview_interop" "$tmp/preview_interop_bw"

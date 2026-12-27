@@ -17,6 +17,10 @@ fun main() {
         if (y in 48..299 || (y in 8..31 && x in 60..72) || (y in 320..356 && x in 75..125))
             bright else black
     }, Crop(top = 0.12f, bottom = 0.75f))
+    // A wide shutter button can occupy most of the bottom panel's height.
+    expect(detectCrop(200, 400) { x, y ->
+        if (y in 48..299 || (y in 316..389 && x in 70..130)) bright else black
+    }, Crop(top = 0.12f, bottom = 0.75f))
     expect(detectCrop(400, 200) { x, _ -> if (x in 80..279) bright else black },
         Crop(left = 0.2f, right = 0.7f))
     expect(detectCrop(200, 400) { _, y -> if (y < 320) bright else 0xff080808.toInt() },

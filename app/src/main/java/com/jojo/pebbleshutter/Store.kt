@@ -2,8 +2,6 @@ package com.jojo.pebbleshutter
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Rect
-import kotlin.math.ceil
 
 /** Shutter settings and confirmed preview bounds. No captured pixels are persisted. */
 class Store(context: Context) {
@@ -33,31 +31,25 @@ class Store(context: Context) {
             compareBy({ it.layout.rotation }, { it.layout.width }, { it.layout.height })
         ) else emptyList()
 
-    internal fun savePreviewCrop(pkg: String, recipient: String, layout: PreviewLayout, crop: Crop) {
+    internal fun savePreviewCrop(
+        pkg: String, recipient: String, layout: PreviewLayout, crop: Crop, automatic: Boolean = false
+    ) {
         if (!isSetUp || cameraPackage != pkg) return
         // A new companion must not inherit consent for other previously calibrated layouts.
         val existing = if (previewEnabled && recipient == previewRecipient) savedCrops() else emptyList()
-        val updated = existing.filterNot { it.layout == layout } + SavedCrop(layout, crop)
+        val updated = existing.filterNot { it.layout == layout } + SavedCrop(layout, crop, automatic)
         prefs.edit().removeLegacyCrop().putString("cropPackage", pkg).putString("previewRecipient", recipient)
             .putStringSet("previewLayouts", updated.map { it.encode() }.toSet()).apply()
     }
 
-    internal fun previewCrop(layout: PreviewLayout): Rect? {
+    internal fun previewFraming(layout: PreviewLayout): Framing? {
         val (width, height) = layout
         if (!previewEnabled || width <= 0 || height <= 0) return null
-        val crop = if (prefs.contains("previewLayouts")) {
-            layout.resolveCrop(savedCrops()) ?: return null
-        } else {
-            // v0.4 and earlier only saved the aspect direction. Keep that permission unchanged.
-            if (!prefs.contains("portrait") || (height >= width) != prefs.getBoolean("portrait", false)) return null
-            Crop(prefs.getFloat("left", 0f), prefs.getFloat("top", 0f),
-                prefs.getFloat("right", 0f), prefs.getFloat("bottom", 0f))
-        }
-        // Round outward so no part of the confirmed rectangle is trimmed.
-        return Rect(
-            (crop.left * width).toInt(), (crop.top * height).toInt(),
-            ceil(crop.right * width).toInt(), ceil(crop.bottom * height).toInt()
-        ).takeIf { !it.isEmpty && it.left >= 0 && it.top >= 0 && it.right <= width && it.bottom <= height }
+        if (prefs.contains("previewLayouts")) return layout.resolveFraming(savedCrops())
+        // v0.4 and earlier only saved the aspect direction. Keep that permission unchanged.
+        if (!prefs.contains("portrait") || (height >= width) != prefs.getBoolean("portrait", false)) return null
+        return Framing(Crop(prefs.getFloat("left", 0f), prefs.getFloat("top", 0f),
+            prefs.getFloat("right", 0f), prefs.getFloat("bottom", 0f)))
     }
 
     private fun SharedPreferences.Editor.removeLegacyCrop() =

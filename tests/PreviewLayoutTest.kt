@@ -1,5 +1,7 @@
 package com.jojo.pebbleshutter
 
+private fun PreviewLayout.resolveCrop(saved: List<SavedCrop>) = resolveFraming(saved)?.crop
+
 fun main() {
     val portrait = PreviewLayout(1080, 2400, 0)
     val left = PreviewLayout(2400, 1080, 1)
@@ -26,8 +28,20 @@ fun main() {
     check(SavedCrop.decode("1080,2400,0,0,NaN,1,1") == null)
     check(SavedCrop.decode("1080,2400,0,0.8,0.1,0.7,0.8") == null)
     val saved = listOf(SavedCrop(portrait, crops[0]))
+    val old = checkNotNull(SavedCrop.decode("1080,2400,0,0.125,0.25,0.75,0.625"))
+    check(old == saved.single() && !old.automatic)
+    check(SavedCrop.decode(old.encode() + ",unknown") == null)
+    val auto = old.copy(automatic = true)
+    check(SavedCrop.decode(auto.encode()) == auto)
+    check(left.resolveFraming(listOf(auto)) == Framing(crops[1], automatic = true))
+    // Saving a fixed override must stop detection, even with identical coordinates.
+    val fixed = SavedCrop(left, crops[1])
+    val choice = left.resolveFraming(listOf(auto, fixed))!!
+    check(choice == Framing(crops[1]))
+    check(choice.forImage(left.width, left.height) { _, _ -> error("Fixed frames must not scan pixels") } == crops[1])
     val unfolded = PreviewLayout(1768, 2208, 0)
     check(unfolded.resolveCrop(saved) == null)
+    check(unfolded.resolveFraming(listOf(auto)) == null)
     check(left.copy(width = 2380).resolveCrop(saved) == crops[1])
     check(left.copy(rotation = 0).resolveCrop(saved) == null)
     val landscapeOverride = Crop(left = 0.05f, right = 0.8f)
@@ -48,6 +62,12 @@ fun main() {
     check(PreviewLayout(2473, 1000, 1).resolveCrop(alternatives) == null)
     val closest = SavedCrop(PreviewLayout(2390, 1020, 1), Crop())
     check(PreviewLayout(2400, 1030, 1).resolveCrop(alternatives + closest) == closest.crop)
+    // Saving order must not decide whether the same frame can expand.
+    val tie = listOf(SavedCrop(PreviewLayout(1000, 2000, 0), Crop(), automatic = true),
+        SavedCrop(PreviewLayout(1010, 2000, 0), crops[0]))
+    val middle = PreviewLayout(1000, 2040, 0)
+    check(middle.resolveFraming(tie) == Framing(crops[0]))
+    check(middle.resolveFraming(tie.reversed()) == Framing(crops[0]))
 
     check(deviceQuarterTurn(-1, null) == null)
     check(deviceQuarterTurn(358, 3) == 0)

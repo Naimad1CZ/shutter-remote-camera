@@ -30,7 +30,7 @@ fun detectCrop(width: Int, height: Int, pixel: (Int, Int) -> Int): Crop {
             // black pixels, without requiring the adjacent scene to be bright.
             scene[line] = dark * 2 < samples
             // Count mostly black lines too, since the controls can contain icons and text.
-            barCount[line + 1] = barCount[line] + if (dark * 3 >= samples * 2) 1 else 0
+            barCount[line + 1] = barCount[line] + if (dark * 5 >= samples * 3) 1 else 0
         }
 
         val minBar = (length / 40).coerceAtLeast(2)

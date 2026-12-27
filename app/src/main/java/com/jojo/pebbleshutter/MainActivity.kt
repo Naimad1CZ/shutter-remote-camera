@@ -45,6 +45,8 @@ class MainActivity : Activity() {
     private var editingShutter = false
     private lateinit var cropSetup: CropSetup
     private lateinit var layoutList: LinearLayout
+    private lateinit var previewGuide: TextView
+    private lateinit var layoutHelp: Button
     private lateinit var captureLayout: Button
     private lateinit var previewForget: Button
     private lateinit var mono: RadioButton
@@ -122,7 +124,7 @@ class MainActivity : Activity() {
         troubleshooting.addView(button("Set shutter position manually", primary = false) {
             withService { if (openCamera()) it.startTapCalibration(3000) }
         }, margins(top = 8))
-        troubleshooting.addView(button("Forget shutter and layouts", primary = false) {
+        troubleshooting.addView(button("Reset Shutter Remote", primary = false) {
             AlertDialog.Builder(this).setTitle("Reset Shutter Remote?")
                 .setMessage("This removes your shutter button and all preview layouts.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Reset") { _, _ ->
@@ -237,14 +239,16 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT < 30) {
             return card(4, "Watch preview", "Preview needs Android 11 or later. You can still use the shutter.")
         }
-        val card = card(4, "Watch preview", "A layout tells the watch which part of the camera screen to show. Start with one. You can save more for landscape or a different screen.")
+        val card = card(4, "Watch preview")
+        previewGuide = label("", 15f, Color.WHITE)
+        card.addView(previewGuide, margins(10))
         layoutList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(layoutList, margins(12))
-        card.addView(label("Hold the phone the way you'll shoot and aim at a bright scene. Return here after the buzz or “Screenshot ready” message.", 15f, Color.WHITE), margins(14))
-        card.addView(label("This takes a screenshot without taking a photo. " + screenshotNote(), 14f, grey), margins(6))
+        card.addView(label("Preview setup won't take a photo. " + screenshotNote(), 14f, grey), margins(6))
         captureLayout = button("Set up preview", primary = true) { startSetup(SetupAction.PREVIEW_ONLY) }
         card.addView(captureLayout, margins(12))
-        card.addView(button("How layouts are chosen", primary = false) { explainLayouts() }, margins(8))
+        layoutHelp = button("How layouts are chosen", primary = false) { explainLayouts() }
+        card.addView(layoutHelp, margins(8))
 
         val options = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -285,13 +289,10 @@ class MainActivity : Activity() {
 
     private fun explainLayouts() {
         AlertDialog.Builder(this).setTitle("How layouts are chosen")
-            .setMessage("The phone picks a layout for each preview frame.\n\n" +
-                "1. Look for the same screenshot size and display rotation.\n\n" +
-                "2. Try the closest size at the same rotation.\n\n" +
-                "3. Try rotating another saved layout to fit.\n\n" +
-                "Width and height must each be within $LAYOUT_TOLERANCE_PERCENT%. If nothing fits, add a layout for that screen.\n\n" +
-                "Saving the same size and rotation replaces that layout. Changing lenses or photo modes alone doesn't create a new one.\n\n" +
-                "Detection only suggests the red frame during setup. The watch uses the area you save, whether you adjust it or leave it as is.")
+            .setMessage("Start with one layout. If turning the phone or unfolding it changes the framing, save another in that position.\n\n" +
+                "The phone first looks for the same screenshot size and rotation. It then tries a similar size at that rotation, then a rotated layout. Each dimension must match within $LAYOUT_TOLERANCE_PERCENT%.\n\n" +
+                "Auto follows clear black borders when the viewfinder moves or changes shape. If the borders are unclear, it uses the saved frame. Fixed always uses the frame you chose.\n\n" +
+                "Saving at the same size and rotation replaces that layout. A different photo aspect ratio alone doesn't create a new one.")
             .setPositiveButton("Got it", null).show()
     }
 
@@ -301,8 +302,14 @@ class MainActivity : Activity() {
         if (layoutList.tag == state) return
         layoutList.tag = state
         layoutList.removeAllViews()
+        layoutList.visibility = if (enabled) View.VISIBLE else View.GONE
+        layoutHelp.visibility = if (enabled) View.VISIBLE else View.GONE
+        captureLayout.text = if (layouts.isEmpty()) "Set up preview" else "Add or update layout"
+        previewGuide.text = if (enabled)
+            "If the whole scene fits on your watch, you're all set." else
+            "Aim at a bright scene. After the buzz or “Screenshot ready” message, return here to check what your Pebble will show."
+        if (!enabled) return
         val title = when {
-            !enabled -> "No layouts saved"
             layouts.isEmpty() -> "Set up preview again to enable rotation."
             layouts.size == 1 -> "1 saved layout"
             else -> "${layouts.size} saved layouts"
@@ -311,14 +318,14 @@ class MainActivity : Activity() {
         for (saved in layouts) {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             row.addView(LayoutThumbnail(this, saved), LinearLayout.LayoutParams(dp(54), dp(44)))
-            row.addView(label("${saved.layout.title}\n${saved.layout.sizeLabel} px", 14f, Color.WHITE),
+            val mode = if (saved.automatic) "Auto" else "Fixed"
+            row.addView(label("${saved.layout.title} · $mode\n${saved.layout.sizeLabel} px", 14f, Color.WHITE),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(14) })
             layoutList.addView(row, margins(10))
         }
         if (layouts.isNotEmpty()) {
-            layoutList.addView(label("Your phone picks a layout automatically. Saving at the same size and rotation replaces that layout.", 14f, grey), margins(10))
+            layoutList.addView(label("If turning the phone or changing the photo aspect ratio cuts off the scene or shows camera buttons, check the frame again with that setting.", 14f, grey), margins(10))
         }
-        captureLayout.text = if (layouts.isEmpty()) "Set up preview" else "Add or update layout"
     }
 
     private fun refresh() {
@@ -383,7 +390,7 @@ class MainActivity : Activity() {
     }
 
     /** A rounded dark card with a numbered badge, a title and a short explanation. */
-    private fun card(number: Int, title: String, hint: String): LinearLayout {
+    private fun card(number: Int, title: String, hint: String? = null): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -409,7 +416,7 @@ class MainActivity : Activity() {
         ).apply { leftMargin = dp(12) })
         if (number >= 3) head.addView(label("Optional", 13f, grey))
         box.addView(head)
-        box.addView(label(hint, 14f, grey), margins(top = 10))
+        if (hint != null) box.addView(label(hint, 14f, grey), margins(top = 10))
         return box
     }
 

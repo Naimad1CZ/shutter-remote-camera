@@ -15,20 +15,22 @@ internal data class PreviewLayout(val width: Int, val height: Int, val rotation:
 internal const val LAYOUT_TOLERANCE_PERCENT = 3
 
 /** Only user-confirmed layouts are persisted. Positions are fractions of the unscaled screenshot. */
-internal data class SavedCrop(val layout: PreviewLayout, val crop: Crop) {
+internal data class SavedCrop(val layout: PreviewLayout, val crop: Crop, val automatic: Boolean = false) {
     fun encode(): String = listOf(layout.width, layout.height, layout.rotation,
-        crop.left, crop.top, crop.right, crop.bottom).joinToString(",")
+        crop.left, crop.top, crop.right, crop.bottom).joinToString(",") + if (automatic) ",auto" else ""
 
     companion object {
         fun decode(value: String): SavedCrop? {
             val parts = value.split(',')
-            if (parts.size != 7) return null
+            // Older versions only asked for consent to send the rectangle shown.
+            val automatic = parts.size == 8 && parts.last() == "auto"
+            if (parts.size != 7 && !automatic) return null
             val layout = PreviewLayout(parts[0].toIntOrNull() ?: return null,
                 parts[1].toIntOrNull() ?: return null, parts[2].toIntOrNull() ?: return null)
             if (layout.width <= 0 || layout.height <= 0 || layout.rotation !in 0..3) return null
-            val (l, t, r, b) = parts.drop(3).map { it.toFloatOrNull() ?: return null }
+            val (l, t, r, b) = parts.subList(3, 7).map { it.toFloatOrNull() ?: return null }
             if (!(0f <= l && l < r && r <= 1f && 0f <= t && t < b && b <= 1f)) return null
-            return SavedCrop(layout, Crop(l, t, r, b))
+            return SavedCrop(layout, Crop(l, t, r, b), automatic)
         }
     }
 }
@@ -41,14 +43,21 @@ private fun Crop.rotate(turns: Int): Crop = when (turns) {
     else -> this
 }
 
-internal fun PreviewLayout.resolveCrop(saved: List<SavedCrop>): Crop? {
-    saved.firstOrNull { it.layout == this }?.let { return it.crop }
+internal data class Framing(val crop: Crop, val automatic: Boolean = false) {
+    fun forImage(width: Int, height: Int, pixel: (Int, Int) -> Int): Crop =
+        if (automatic) adaptiveCrop(width, height, crop, pixel) else crop
+}
+
+internal fun PreviewLayout.resolveFraming(saved: List<SavedCrop>): Framing? {
+    saved.firstOrNull { it.layout == this }?.let { return Framing(it.crop, it.automatic) }
     // Allow small changes in system bars, but don't apply an unrelated foldable screen's crop.
     // Prefer a calibration in this orientation, then the closest matching dimensions.
-    var best: Crop? = null
+    var best: Framing? = null
     var bestScore = Double.POSITIVE_INFINITY
-    // Break ties consistently even though SharedPreferences returns an unordered set.
-    for ((other, crop) in saved.sortedBy { it.layout.rotation }) {
+    // SharedPreferences returns an unordered set. On an exact tie prefer a fixed frame.
+    val tieBreak = compareBy<SavedCrop>({ it.automatic }, { it.layout.rotation },
+        { it.layout.width }, { it.layout.height })
+    for ((other, crop, automatic) in saved.sortedWith(tieBreak)) {
         val turns = (rotation - other.rotation + 4) % 4
         val w = if (turns % 2 == 0) other.width else other.height
         val h = if (turns % 2 == 0) other.height else other.width
@@ -57,7 +66,7 @@ internal fun PreviewLayout.resolveCrop(saved: List<SavedCrop>): Crop? {
         val score = difference + if (turns == 0) 0.0 else 1.0
         if (score < bestScore) {
             bestScore = score
-            best = crop.rotate(turns)
+            best = Framing(crop.rotate(turns), automatic)
         }
     }
     return best

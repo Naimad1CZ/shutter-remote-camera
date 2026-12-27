@@ -12,7 +12,7 @@ import android.view.View
 import kotlin.math.abs
 
 /** Fit the entire screenshot on screen. Drag a side or corner to resize, or the inside to move. */
-class CropView(context: Context, private val image: Bitmap, suggestion: Crop) : View(context) {
+class CropView(context: Context, private val image: Bitmap, private val suggestion: Crop) : View(context) {
     private val dp = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val frame = RectF()
@@ -23,6 +23,12 @@ class CropView(context: Context, private val image: Bitmap, suggestion: Crop) : 
     private var lastY = 0f
     var crop = suggestion
         private set
+    var editing = false
+        set(value) {
+            field = value
+            if (!value) crop = suggestion
+            invalidate()
+        }
 
     fun reset() {
         crop = Crop()
@@ -49,6 +55,7 @@ class CropView(context: Context, private val image: Bitmap, suggestion: Crop) : 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 2.5f * dp
         canvas.drawRect(box, paint)
+        if (!editing) return
         paint.style = Paint.Style.FILL
         for (x in floatArrayOf(box.left, box.centerX(), box.right)) {
             for (y in floatArrayOf(box.top, box.centerY(), box.bottom)) {
@@ -67,7 +74,7 @@ class CropView(context: Context, private val image: Bitmap, suggestion: Crop) : 
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (frame.isEmpty) return false
+        if (!editing || frame.isEmpty) return false
         val x = event.x
         val y = event.y
         when (event.actionMasked) {
