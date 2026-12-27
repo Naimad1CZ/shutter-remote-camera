@@ -2,6 +2,7 @@ package com.jojo.pebbleshutter
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -13,6 +14,7 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.OrientationEventListener
@@ -52,6 +54,14 @@ class ShutterService : AccessibilityService() {
             Handler(Looper.getMainLooper()).post { onLogChanged?.invoke() }
         }
 
+        private var previewState: String? = null
+
+        /** The watch asks for frames all the time, so log only the changes. Null forgets the last state. */
+        fun logPreview(state: String?) {
+            if (state != null && state != previewState) log("Preview: $state")
+            previewState = state
+        }
+
         fun logText(): String = synchronized(logLines) { logLines.joinToString("\n") }
 
         fun clearLog() {
@@ -69,8 +79,10 @@ class ShutterService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var store: Store
     private var learningUntil = 0L
+    private var learned: Boolean? = null
     private var overlay: View? = null
     internal var nextCaptureAt = 0L
+    internal val liveFraming = LiveFraming()
 
     // Some cameras lock the display in portrait even when the phone is held sideways.
     // Listen only while frames are being requested, including a short gap for Bluetooth.
@@ -107,7 +119,7 @@ class ShutterService : AccessibilityService() {
         log("Service turned on")
     }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
+    override fun onUnbind(intent: Intent?): Boolean {
         instance = null
         stopOrientation()
         log("Service turned off")
@@ -129,6 +141,11 @@ class ShutterService : AccessibilityService() {
         if (System.currentTimeMillis() > learningUntil) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+        // Don't mistake a permission prompt or the app chooser for the shutter.
+        if (pkg !in cameraApps()) {
+            log("Ignored a tap in $pkg because it isn't a camera app")
+            return
+        }
 
         val node = event.source
         learningUntil = 0L
@@ -143,15 +160,21 @@ class ShutterService : AccessibilityService() {
         store.description = node.contentDescription?.toString()
         store.tapX = r.exactCenterX()
         store.tapY = r.exactCenterY()
+        learned = true
         log("Saved the button in $pkg: id=${node.viewIdResourceName ?: "-"}, label=${node.contentDescription ?: "-"}, position=${r.centerX()},${r.centerY()}")
         vibrate(1)
     }
 
     // ---------- Saving the button ----------
 
+    private fun cameraApps(): Set<String> = packageManager
+        .queryIntentActivities(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), 0)
+        .mapTo(HashSet()) { it.activityInfo.packageName }
+
     /** Waits for the user to press the shutter in the camera and remembers which button it was. */
     fun startLearning(seconds: Int) {
         learningUntil = System.currentTimeMillis() + seconds * 1000L
+        learned = false
         log("Waiting for you to press the shutter in the camera (up to $seconds s)...")
         main.postDelayed({
             if (learningUntil != 0L && System.currentTimeMillis() >= learningUntil) {
@@ -161,7 +184,11 @@ class ShutterService : AccessibilityService() {
         }, seconds * 1000L + 200)
     }
 
-    fun stopLearning() { learningUntil = 0L }
+    /** Returns whether the button was saved, or null if there was nothing to learn. */
+    fun stopLearning(): Boolean? {
+        learningUntil = 0L
+        return learned.also { learned = null }
+    }
 
     /** After [delayMs] shows a translucent layer over the camera: wherever you tap is treated as the shutter. */
     fun startTapCalibration(delayMs: Long) {
@@ -236,6 +263,7 @@ class ShutterService : AccessibilityService() {
     /**
      * Main function: press the shutter in the open camera.
      * Presses only if the saved camera app is on screen, so other apps are never tapped.
+     * The phone vibrates only on failure. Otherwise it would shake while the photo is being taken.
      */
     fun pressShutter(mode: Mode = Mode.AUTO): Result {
         val root = rootInActiveWindow
@@ -259,7 +287,6 @@ class ShutterService : AccessibilityService() {
                 val target = clickableSelfOrParent(node)
                 if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     log("Pressed the button with a click command (id=${target.viewIdResourceName ?: "-"}, label=${target.contentDescription ?: "-"})")
-                    vibrate(1)
                     return Result.OK
                 }
                 log("Button found but the click did not work, tapping its position instead")
@@ -338,7 +365,7 @@ class ShutterService : AccessibilityService() {
                 log("Tap at ${x.toInt()}, ${y.toInt()} was cancelled by the system")
             }
         }, null)
-        if (sent) vibrate(1) else log("The system did not accept the tap")
+        if (!sent) log("The system did not accept the tap")
         return sent
     }
 

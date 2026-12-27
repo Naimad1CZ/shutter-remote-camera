@@ -60,7 +60,32 @@ fun main() {
     } == saved)
     val inset = Crop(0.1f, 0.1f, 0.9f, 0.9f)
     check(!inset.canFollowBorders && Crop().canFollowBorders)
-    check(adaptiveCrop(360, 800, inset) { _, _ -> error("Unsupported frame should stay fixed") } == inset)
+    check(adaptiveCrop(360, 800, inset) { _, _ -> error("Unsupported frame should stay fixed") } == null)
     check(auto.crop == saved)
+
+    // Live: pan a 16:9 camera across a scene with a dark top, using a layout saved at 4:3.
+    val screen = PreviewLayout(360, 800, 0)
+    var live = LiveFraming()
+    val clear = { _: Int, y: Int -> if (y in 60..699) light else black }
+    val darkTop = { _: Int, y: Int -> if (y in 150..699) light else black }
+    check(portrait(darkTop) == saved)
+    check(live.area(screen, auto, 0, darkTop) == saved) // nothing found yet
+    check(live.area(screen, auto, 500, clear) == wide)
+    check(live.area(screen, auto, 1_000, darkTop) == saved) // seen only once
+    check(live.area(screen, auto, 1_500, clear) == wide)
+    check(live.area(screen, auto, 2_000, clear) == wide)
+    for (i in 1..100) check(live.area(screen, auto, 2_000L + i * 500, darkTop) == wide)
+    // A clear image always wins, such as after changing the aspect ratio.
+    check(live.area(screen, auto, 53_000) { _, y -> if (y in 170..529) light else black } == square)
+    check(live.area(screen, auto, 53_500, darkTop) == wide)
+    // Don't carry a frame over to another layout, a Manual frame or a later session.
+    check(live.area(screen, Framing(saved), 54_000, darkTop) == saved)
+    check(live.area(screen, auto, 54_500, darkTop) == saved)
+    live = LiveFraming()
+    repeat(2) { live.area(screen, auto, 0, clear) }
+    check(live.area(screen.copy(rotation = 2), auto, 0, darkTop) == saved)
+    repeat(2) { live.area(screen, auto, 0, clear) }
+    check(live.area(screen, auto, 30_000, darkTop) == wide)
+    check(live.area(screen, auto, 60_001, darkTop) == saved)
     println("Automatic framing and fallback checks passed")
 }

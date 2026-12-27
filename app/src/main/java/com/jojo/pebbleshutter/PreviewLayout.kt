@@ -53,8 +53,11 @@ internal fun Crop.turned(turns: Int): Crop = when (Math.floorMod(turns, 4)) {
 }
 
 internal data class Framing(val crop: Crop, val automatic: Boolean = false) {
-    fun forImage(width: Int, height: Int, pixel: (Int, Int) -> Int): Crop =
-        if (automatic) adaptiveCrop(width, height, crop, pixel) else crop
+    /** The borders in this image, or null if they are unclear or this is a Manual frame. */
+    fun detect(width: Int, height: Int, pixel: (Int, Int) -> Int): Crop? =
+        if (automatic) adaptiveCrop(width, height, crop, pixel) else null
+
+    fun forImage(width: Int, height: Int, pixel: (Int, Int) -> Int): Crop = detect(width, height, pixel) ?: crop
 }
 
 /** Select using the phone's orientation, but scan and crop the original screenshot. */

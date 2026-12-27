@@ -1,5 +1,6 @@
 package com.jojo.pebbleshutter
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.graphics.Bitmap
@@ -81,7 +82,9 @@ internal class CropSetup(
         val deadline = started + delayMs + if (action.testPhoto) 3_000L else 6_000L
         handler.postDelayed({ fail("Camera setup timed out. Please try again.") }, deadline - started)
 
-        fun valid() = id == session && waitingForCamera && !resumed &&
+        // Returning to the app ends the session. Don't also check that it's in the background,
+        // because the camera can take a moment to replace it.
+        fun valid() = id == session && waitingForCamera &&
             SystemClock.elapsedRealtime() < deadline && ShutterService.instance === service &&
             store.isSetUp && store.cameraPackage == pkg &&
             (action != SetupAction.TEST_PREVIEW || store.previewEnabled)
@@ -241,7 +244,14 @@ internal class CropSetup(
         val switchingApp = store.previewEnabled && store.previewRecipient != recipient
         val replacing = !switchingApp && store.previewLayouts.any { it.layout == layout }
         val editor = CropView(activity, image, suggestion)
-        val screen = Dialog(activity, android.R.style.Theme_Material_NoActionBar)
+        var closeEditor = {}
+        val screen = object : Dialog(activity, android.R.style.Theme_Material_NoActionBar) {
+            // Back in the editor must not throw away the screenshot along with the edits.
+            // Unlike an activity, a dialog still gets this call for the Back gesture.
+            @SuppressLint("GestureBackNavigation")
+            @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+            override fun onBackPressed() = if (editor.editing) closeEditor() else super.onBackPressed()
+        }
         screen.setCanceledOnTouchOutside(false)
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -371,6 +381,7 @@ internal class CropSetup(
                 action("Looks right", enabled = recipient != null, primary = true) { save(automatic) }
             }
         }
+        closeEditor = { showFrame(false) }
         showFrame(false)
         content.addView(actions)
         screen.setContentView(content)

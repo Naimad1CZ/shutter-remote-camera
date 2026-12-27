@@ -8,10 +8,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** Fit the entire screenshot on screen. Drag a side or corner to resize, or the inside to move. */
 class CropView(context: Context, private val image: Bitmap, private val suggestion: Crop) : View(context) {
@@ -35,12 +37,25 @@ class CropView(context: Context, private val image: Bitmap, private val suggesti
         set(value) {
             field = value
             if (!value) crop = suggestion
+            keepBackGestureAway()
             invalidate()
         }
 
     fun reset() {
         crop = Crop()
         invalidate()
+    }
+
+    private fun imageScale() = minOf((width - 24 * dp) / image.width, (height - 24 * dp) / image.height)
+
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) = keepBackGestureAway()
+
+    /** Dragging an edge of the frame near the side of the screen must not count as a Back gesture. */
+    private fun keepBackGestureAway() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val half = (image.height * imageScale() / 2).roundToInt()
+        systemGestureExclusionRects = if (editing && half > 0) listOf(Rect(0, height / 2 - half, width, height / 2 + half))
+            else emptyList()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -57,7 +72,7 @@ class CropView(context: Context, private val image: Bitmap, private val suggesti
             canvas.drawBitmap(image, source, frame, paint)
             return
         }
-        val scale = minOf((width - 24 * dp) / image.width, (height - 24 * dp) / image.height)
+        val scale = imageScale()
         if (scale <= 0f) return
         val dx = (width - image.width * scale) / 2
         val dy = (height - image.height * scale) / 2

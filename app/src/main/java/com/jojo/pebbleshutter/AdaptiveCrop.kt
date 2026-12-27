@@ -10,16 +10,16 @@ internal val Crop.canFollowBorders: Boolean
 /**
  * Look for changes in the camera's black control panels. A live frame has no
  * review step, so require stronger evidence than the initial setup suggestion.
- * The saved rectangle remains the fallback and is never rewritten here.
+ * Returns null if the borders are unclear. The [saved] rectangle is never rewritten here.
  */
-internal fun adaptiveCrop(width: Int, height: Int, fallback: Crop, pixel: (Int, Int) -> Int): Crop {
-    if (width < 32 || height < 32 || !fallback.canFollowBorders) return fallback
-    val horizontalBars = fallback.top > 0f || fallback.bottom < 1f
-    val sideBars = fallback.left > 0f || fallback.right < 1f
+internal fun adaptiveCrop(width: Int, height: Int, saved: Crop, pixel: (Int, Int) -> Int): Crop? {
+    if (width < 32 || height < 32 || !saved.canFollowBorders) return null
+    val horizontalBars = saved.top > 0f || saved.bottom < 1f
+    val sideBars = saved.left > 0f || saved.right < 1f
     val rows = horizontalBars || (!sideBars && height >= width)
     val length = if (rows) height else width
     val across = if (rows) width else height
-    val savedSpan = if (rows) fallback.bottom - fallback.top else fallback.right - fallback.left
+    val savedSpan = if (rows) saved.bottom - saved.top else saved.right - saved.left
 
     // Probe the middle and both sides first, so a normal scene line takes
     // only one or two pixel reads. Use native resolution for thin separators.
@@ -53,8 +53,8 @@ internal fun adaptiveCrop(width: Int, height: Int, fallback: Crop, pixel: (Int, 
     }
 
     // Reject dark or blocked views before scanning a whole black image.
-    if ((3..7).count { darkCount(it * length / 10) < 8 } < 3) return fallback
-    if ((3..7).none { i -> probes.any { peak(sample(i * length / 10, it)) >= 24 } }) return fallback
+    if ((3..7).count { darkCount(it * length / 10) < 8 } < 3) return null
+    if ((3..7).none { i -> probes.any { peak(sample(i * length / 10, it)) >= 24 } }) return null
     val margin = maxOf(2, length / 40)
     data class Edge(val inset: Int, val panel: Boolean)
     fun edge(reverse: Boolean): Edge? {
@@ -78,13 +78,13 @@ internal fun adaptiveCrop(width: Int, height: Int, fallback: Crop, pixel: (Int, 
     }
     val first = edge(false)
     val last = edge(true)
-    if (first == null && last == null) return fallback
+    if (first == null && last == null) return null
     // A single line through a scene is not a control panel. For a one-sided
     // layout also require visible scene content right up to the opposite edge.
     if (first == null || last == null) {
-        if ((first ?: last)?.panel != true) return fallback
+        if ((first ?: last)?.panel != true) return null
         for (offset in intArrayOf(0, margin / 2, margin)) {
-            if (darkCount(if (first == null) offset else length - 1 - offset) >= 8) return fallback
+            if (darkCount(if (first == null) offset else length - 1 - offset) >= 8) return null
         }
     }
     val start = first?.inset ?: 0
@@ -95,8 +95,40 @@ internal fun adaptiveCrop(width: Int, height: Int, fallback: Crop, pixel: (Int, 
     val tolerance = maxOf(2, across / 100)
     val common = floatArrayOf(1f, 5f / 4, 4f / 3, 3f / 2, 16f / 9, 2f)
     if (abs(span - savedSpan * length) > tolerance &&
-        common.none { abs(span - across * it) <= tolerance }) return fallback
+        common.none { abs(span - across * it) <= tolerance }) return null
     val low = start.toFloat() / length
     val high = end.toFloat() / length
     return if (rows) Crop(top = low, bottom = high) else Crop(left = low, right = high)
+}
+
+/**
+ * Auto for a live preview. A dark area at the edge of the scene can hide the borders for a while.
+ * Hold the last frame that was found, instead of jumping back to the saved one and cutting off the scene.
+ */
+internal class LiveFraming {
+    private var source: Pair<PreviewLayout, Framing>? = null
+    private var previous: Crop? = null
+    private var held: Crop? = null
+    private var usedAt = 0L
+
+    @Synchronized
+    fun area(layout: PreviewLayout, framing: Framing, now: Long, pixel: (Int, Int) -> Int): Crop {
+        // The camera may have a different aspect ratio by the next time it's used.
+        if (source != layout to framing || now - usedAt > HOLD_MS) {
+            previous = null
+            held = null
+        }
+        source = layout to framing
+        usedAt = now
+        val found = framing.detect(layout.width, layout.height, pixel)
+        // Two images in a row must agree, so a single misread image can't stick.
+        if (found != null && previous?.isNear(found) == true) held = found
+        previous = found
+        return found ?: held ?: framing.crop
+    }
+
+    private fun Crop.isNear(other: Crop) = abs(left - other.left) < 0.01f && abs(top - other.top) < 0.01f &&
+        abs(right - other.right) < 0.01f && abs(bottom - other.bottom) < 0.01f
+
+    private companion object { const val HOLD_MS = 30_000L }
 }

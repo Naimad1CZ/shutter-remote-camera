@@ -123,7 +123,7 @@ class MainActivity : Activity() {
         }
         troubleshooting.addView(label("If the button is not found, tap the spot yourself.", 13f, grey), margins(top = 8))
         troubleshooting.addView(button("Set shutter position manually", primary = false) {
-            withService { if (openCamera()) it.startTapCalibration(3000) }
+            markShutterPosition()
         }, margins(top = 8))
         troubleshooting.addView(button("Reset Shutter Remote", primary = false) {
             AlertDialog.Builder(this).setTitle("Reset Shutter Remote?")
@@ -163,7 +163,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        ShutterService.instance?.stopLearning()
+        ShutterService.instance?.stopLearning()?.let(::showLearned)
         ShutterService.onLogChanged = { refresh() }
         refresh()
         cropSetup.resume()
@@ -179,6 +179,24 @@ class MainActivity : Activity() {
         cropSetup.clear()
         super.onDestroy()
     }
+
+    /** Say which button was saved, so a tap on the wrong one doesn't go unnoticed. */
+    private fun showLearned(saved: Boolean) {
+        if (saved) {
+            val button = store.description?.let { "“$it”" } ?: "the shutter button"
+            val camera = store.cameraPackage?.let {
+                runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(it, 0)) }.getOrNull()
+            } ?: "your camera"
+            Toast.makeText(this, "Saved $button in $camera.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Shutter button not saved")
+            .setMessage("Your camera didn’t report a shutter press. Try step 2 again, or mark the button’s position yourself.")
+            .setPositiveButton("Mark position") { _, _ -> markShutterPosition() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun markShutterPosition() = withService { if (openCamera()) it.startTapCalibration(3000) }
 
     private fun startSetup(action: SetupAction) {
         withService { service ->
@@ -373,7 +391,7 @@ class MainActivity : Activity() {
         }
         status.text = when {
             !ready -> "Steps 1 and 2 set up the shutter. The test photo and watch preview are optional."
-            else -> "Keep your phone unlocked with the camera open. On your Pebble, press Middle to shoot or Up for the timer." +
+            else -> "Keep the camera open on your phone. On your Pebble, press Middle to shoot or Up for the timer." +
                 if (preview) " Press Down to toggle preview." else ""
         }
         logView.text = ShutterService.logText().ifEmpty { "Nothing yet" }

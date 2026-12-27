@@ -5,6 +5,7 @@ import io.rebble.pebblekit2.client.DefaultPebbleSender
 import io.rebble.pebblekit2.common.model.PebbleDictionary
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
 import io.rebble.pebblekit2.common.model.ReceiveResult
+import io.rebble.pebblekit2.common.model.TransmissionResult
 import io.rebble.pebblekit2.common.model.WatchIdentifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -64,7 +65,7 @@ class ShutterListenerService : BasePebbleListenerService() {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        ShutterService.log("Preview unavailable: ${e.javaClass.simpleName}")
+                        ShutterService.logPreview("failed with ${e.javaClass.simpleName}: ${e.message}")
                         byteArrayOf(token.toByte(), 3)
                     }
                     reply(watch, mapOf(KEY_FRAME to PebbleDictionaryItem.Bytes(bytes)))
@@ -97,7 +98,12 @@ class ShutterListenerService : BasePebbleListenerService() {
                 data,
                 listOf(watch)
             )
-            if (result == null) ShutterService.log("Could not reply to the watch: the Pebble app is unavailable")
+            val problem = if (result == null) "the Pebble app is unavailable"
+                else result[watch]?.takeIf { it != TransmissionResult.Success }?.toString()
+            if (problem != null) {
+                if (KEY_FRAME in data) ShutterService.logPreview("a frame did not reach the watch: $problem")
+                else ShutterService.log("Could not reply to the watch: $problem")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -114,6 +120,7 @@ class ShutterListenerService : BasePebbleListenerService() {
     override fun onAppClosed(watchappUUID: UUID, watch: WatchIdentifier) {
         if (watchappUUID == WATCHAPP_UUID) {
             frames.remove(watch)?.cancel()
+            ShutterService.logPreview(null)
             ShutterService.log("Shutter Remote closed on the watch")
         }
     }

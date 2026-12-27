@@ -1,7 +1,6 @@
 package com.jojo.pebbleshutter
 
 import android.accessibilityservice.AccessibilityService
-import android.app.KeyguardManager
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -13,18 +12,18 @@ import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 
-internal const val OPEN_CAMERA = "Unlock the phone and open the saved camera full screen."
+internal const val OPEN_CAMERA = "Open the saved camera full screen."
 internal const val BUSY = "Capture too soon. Try again in a moment."
 private const val BLOCKED = "Could not read the viewfinder. The camera may block screenshots."
 
 internal data class CameraWindow(val id: Int, val rotation: Int, val bounds: Rect)
 
-/** Called on the main thread. A package learned for shutter control is required even for setup. */
+/** Called on the main thread. A package learned for shutter control is required even for setup.
+ * The camera can also be open over the lock screen. Then it's the active window, just like when unlocked. */
 internal fun ShutterService.cameraWindow(expectedPackage: String): CameraWindow? {
     if (Build.VERSION.SDK_INT < 30 || ShutterService.instance !== this || expectedPackage == packageName ||
         Store(this).cameraPackage != expectedPackage ||
-        !getSystemService(PowerManager::class.java).isInteractive ||
-        getSystemService(KeyguardManager::class.java).isKeyguardLocked) return null
+        !getSystemService(PowerManager::class.java).isInteractive) return null
     val root = rootInActiveWindow ?: return null
     if (root.packageName?.toString() != expectedPackage) return null
     val id = root.windowId
@@ -83,6 +82,7 @@ internal fun ShutterService.captureCamera(
 
         override fun onFailure(errorCode: Int) {
             mainExecutor.execute {
+                ShutterService.logPreview("Android could not take the screenshot (error $errorCode)")
                 callback(null, when (errorCode) {
                     AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> BUSY
                     AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW -> OPEN_CAMERA
