@@ -4,10 +4,7 @@
 PreviewBounds preview_fit(const PreviewFrame *frame, int width, int height) {
   if (!frame->width || !frame->height || width <= 0 || height <= 0) return (PreviewBounds){0};
   int w = width, h = height;
-  if (!frame->color && frame->width <= width && frame->height <= height) {
-    w = frame->width;
-    h = frame->height;
-  } else if (width * frame->height > height * frame->width) {
+  if (width * frame->height > height * frame->width) {
     w = (height * frame->width + frame->height / 2) / frame->height;
     if (!w) w = 1;
   } else {
@@ -52,9 +49,9 @@ PreviewStatus preview_decode(PreviewFrame *frame, const uint8_t *data, size_t si
   bool color = data[2] & 1;
   bool compressed = data[2] & 2;
   uint8_t width = data[3], height = data[4];
-  if (!width || !height || width > 192 || height > 192) return PREVIEW_INVALID;
+  if (!width || !height || width > PBL_DISPLAY_WIDTH || height > PBL_DISPLAY_HEIGHT) return PREVIEW_INVALID;
 #ifdef PBL_BW
-  if (color || width > 144 || height > 168) return PREVIEW_INVALID;
+  if (color) return PREVIEW_INVALID;
 #endif
   size_t pixels = width * height;
   size_t bytes = color ? (pixels + 1) / 2 : (pixels + 7) / 8;

@@ -6,48 +6,35 @@
 static PreviewFrame frame;
 
 static void fit_test(void) {
-  frame.color = true;
   frame.width = 108;
   frame.height = 144;
   PreviewBounds portrait = preview_fit(&frame, 200, 228);
   assert(portrait.left == 14 && portrait.top == 0 && portrait.width == 171 && portrait.height == 228);
-  PreviewBounds countdown = preview_fit(&frame, 200, 196);
-  assert(countdown.left == 26 && countdown.top == 0 && countdown.width == 147 && countdown.height == 196);
-  frame.width = 192;
-  frame.height = 144;
+  frame.width = 144;
+  frame.height = 108;
   PreviewBounds landscape = preview_fit(&frame, 200, 228);
   assert(landscape.left == 0 && landscape.top == 39 && landscape.width == 200 && landscape.height == 150);
 
-  // The decoder caps both dimensions at 192. Even with the footer visible, every
-  // source pixel (including the four corners) must have room on Emery.
-  for (int w = 1; w <= 192; w++) {
-    for (int h = 1; h <= 192; h++) {
-      frame.width = w;
-      frame.height = h;
-      for (int height = 196; height <= 228; height += 32) {
-        PreviewBounds r = preview_fit(&frame, 200, height);
+  // Every source pixel (including the four corners) must have room on screen.
+  const int screens[][2] = {{200, 228}, {144, 168}};
+  for (int s = 0; s < 2; s++) {
+    int width = screens[s][0], height = screens[s][1];
+    for (int w = 1; w <= width; w++) {
+      for (int h = 1; h <= height; h++) {
+        frame.width = w;
+        frame.height = h;
+        PreviewBounds r = preview_fit(&frame, width, height);
         assert(r.width >= w && r.height >= h);
-        assert(r.left >= 0 && r.left + r.width <= 200);
+        assert(r.left >= 0 && r.left + r.width <= width);
         assert(r.top >= 0 && r.top + r.height <= height);
-        assert(r.width == 200 || r.height == height);
+        assert(r.width == width || r.height == height);
         assert((r.width - 1) * w / r.width == w - 1);
         assert((r.height - 1) * h / r.height == h - 1);
-
-        // Every 1-bit dot is drawn exactly once, also when there's text below.
-        frame.color = false;
-        r = preview_fit(&frame, 200, height);
-        assert(r.width == w && r.height == h);
-        assert(r.left == (200 - w) / 2 && r.top == (height - h) / 2);
-        frame.color = true;
+        // The phone sends 1-bit frames at their final size. Each dot must be drawn exactly once.
+        if (w == width || h == height) assert(r.width == w && r.height == h);
       }
     }
   }
-  // Too large to fit unscaled, such as below a full 1-bit picture on a small watch.
-  frame.color = false;
-  frame.width = 126;
-  frame.height = 168;
-  PreviewBounds small = preview_fit(&frame, 144, 136);
-  assert(small.width == 102 && small.height == 136);
 }
 
 static void mono_test(void) {
@@ -65,11 +52,16 @@ static void mono_test(void) {
     assert(preview_decode(&frame, raw, size, 42) == PREVIEW_INVALID);
   raw[3] = 0;
   assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_INVALID);
-  raw[3] = 193;
+  raw[3] = PBL_DISPLAY_WIDTH + 1;
   assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_INVALID);
   raw[3] = 5;
   raw[2] = 4;
   assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_INVALID);
+
+  static uint8_t full[5 + PBL_DISPLAY_WIDTH * PBL_DISPLAY_HEIGHT / 8] = {42, 0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT};
+  full[sizeof(full) - 1] = 1;
+  assert(preview_decode(&frame, full, sizeof(full), 42) == PREVIEW_OK);
+  assert(preview_pixel(&frame, PBL_DISPLAY_WIDTH * PBL_DISPLAY_HEIGHT - 1) == 0xff);
 }
 
 static void color_test(void) {

@@ -53,18 +53,18 @@ The watch targets a 500 ms interval between requests with only one outstanding f
 
 The phone spaces screenshots at least 1,050 ms apart on [Android 11](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-11.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L654) and 350 ms apart on [Android 12 and later](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-12.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L688). Actual refresh rate also depends on capture, encoding and Bluetooth transfer time.
 
-The watch fits the whole selected image on screen and centres it on black. A 3∶4 portrait uses 171 × 228 pixels on Time 2 and 126 × 168 on the monochrome models. A 4∶3 landscape uses 200 × 150 and 144 × 108 respectively. Always black & white on Time 2 is limited to 144 × 192 or 192 × 144 to save data. The watch shows these frames at their actual size, because enlarging dithered dots produces a visible grid. Countdown and status messages use the bottom bar if there is room. Otherwise the watch temporarily scales the whole image down above the text. No part of it is hidden.
+The watch fits the whole selected image on screen and centres it on black. A 3∶4 portrait uses 171 × 228 pixels on Time 2 and 126 × 168 on the monochrome models. A 4∶3 landscape uses 200 × 150 and 144 × 108 respectively. Black and white frames are sent at exactly this size, so every dot is one pixel on the watch. Colour frames don’t fit into one message at full size, so the watch enlarges them. Countdown and status messages appear on a small label over the bottom of the picture, which stays in place.
 
-These emulator screenshots use a test image with a white perimeter and four marked corners. All four edges stay visible, including during the timer.
+These emulator screenshots use a test image with a white perimeter and four marked corners. All four edges stay visible. During the timer the label covers a small part of the bottom edge.
 
 | Watch | Portrait | Landscape | Countdown |
 | --- | --- | --- | --- |
-| Time 2 | ![Colour portrait with black sides](docs/border-portrait.png) | ![Colour landscape with black bars above and below](docs/border-landscape.png) | ![Countdown below the complete colour portrait](docs/countdown.png) |
-| 2 Duo | ![Monochrome portrait with black sides](docs/mono-portrait.png) | ![Monochrome landscape with black bars above and below](docs/mono-landscape.png) | ![Countdown below the complete monochrome portrait](docs/mono-countdown.png) |
+| Time 2 | ![Colour portrait with black sides](docs/border-portrait.png) | ![Colour landscape with black bars above and below](docs/border-landscape.png) | ![Countdown on a label over the colour portrait](docs/countdown.png) |
+| 2 Duo | ![Monochrome portrait with black sides](docs/mono-portrait.png) | ![Monochrome landscape with black bars above and below](docs/mono-landscape.png) | ![Countdown on a label over the monochrome portrait](docs/mono-countdown.png) |
 
 ## Frame format
 
-The existing command key 1, shoot value 1, and shutter result key 2 are unchanged. A preview request contains command value 2, a one-byte token under key 3 and an unsigned byte under key 5 indicating the display type (0 for monochrome, 1 for colour). The phone treats a missing key 5 as colour for compatibility with the Time 2-only v1.2 watch app. The reply is a byte array under key 4.
+The existing command key 1, shoot value 1, and shutter result key 2 are unchanged. A preview request contains command value 2, a one-byte token under key 3, an unsigned byte under key 5 indicating the display type (0 for monochrome, 1 for colour) and the screen width and height in pixels under keys 6 and 7. The phone uses these to size the picture for that watch. It rejects requests without a screen size, which come from watch apps before 1.6. The reply is a byte array under key 4.
 
 | Offset | Meaning |
 | --- | --- |
@@ -80,23 +80,25 @@ The phone scales the selected area to fit the following bounds before encoding. 
 
 | Target and mode | Maximum bounds | Largest raw frame | Inbox |
 | --- | --- | ---: | ---: |
-| Time 2, colour | 108 × 144 or 144 × 108 | 7,797 B | 8,192 B |
-| Time 2, forced monochrome | 144 × 192 or 192 × 144 | 3,461 B | 8,192 B |
+| Time 2, colour | 15,552 pixels, such as 108 × 144 for 3∶4 or 93 × 166 for 9∶16 | 7,797 B | 8,192 B |
+| Time 2, forced monochrome | 200 × 228 | 5,705 B | 8,192 B |
 | Monochrome watch, either setting | 144 × 168 | 3,029 B | 3,072 B |
 
 For compression, each control byte encodes a length of 1–128 in the low seven bits plus one. With bit 7 set, repeat the next byte. Otherwise copy that many literal bytes. The watch decodes directly into its packed frame buffer with bounds checks. The palette stays uncompressed.
 
 ## Radio traffic and power
 
-The phone uses run-length encoding only if it saves at least one eighth of the packed pixel data. That cutoff is a starting point for hardware measurements. On complex frames, the phone can skip compression and the watch can copy the packed data directly.
+Watches accept up to 8,200 bytes per AppMessage, measured with `app_message_inbox_size_maximum()` on Time 2 and 2 Duo in the emulator. The SDK only guarantees 124.
 
-These Time 2 measurements used the Kotlin encoder with bilinearly resized sample photos on a desktop. Counts include the preview header and palette, excluding dictionary and Bluetooth overhead.
+The phone uses run-length encoding only if it saves at least one eighth of the packed pixel data. That cutoff is a starting point for hardware measurements. On complex frames, the phone can skip compression and the watch can copy the packed data directly. Decoding runs is cheap: for a typical 3,461-byte frame it took about 12,000 more instructions than copying (counted with Valgrind on x86) and saved about 1,100 bytes of Bluetooth traffic.
+
+These Time 2 measurements used the Kotlin encoder with sample photos averaged down to size on a desktop. Counts include the preview header and palette, excluding dictionary and Bluetooth overhead.
 
 | Sample | Mono raw | Mono transmitted | Colour raw | Colour transmitted |
 | --- | ---: | ---: | ---: | ---: |
-| Matplotlib grace_hopper.jpg | 3,047 B | 2,192 B | 6,879 B | 5,656 B |
-| scikit-learn china.jpg | 3,077 B | 2,090 B | 6,933 B | 5,651 B |
-| scikit-learn flower.jpg | 3,077 B | 1,874 B | 6,933 B | 5,331 B |
+| Matplotlib grace_hopper.jpg | 5,534 B | 3,711 B | 7,784 B | 6,169 B |
+| scikit-learn china.jpg | 3,330 B | 2,126 B | 7,697 B | 6,070 B |
+| scikit-learn flower.jpg | 3,330 B | 1,987 B | 7,697 B | 5,863 B |
 
 The savings depend on the scene. The host tests also include noisy inputs where raw packing wins. Byte counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute.
 

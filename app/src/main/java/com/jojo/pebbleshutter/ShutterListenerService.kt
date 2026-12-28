@@ -27,6 +27,8 @@ class ShutterListenerService : BasePebbleListenerService() {
         private const val KEY_REQUEST = 3u
         private const val KEY_FRAME = 4u
         private const val KEY_DISPLAY_COLOR = 5u
+        private const val KEY_DISPLAY_WIDTH = 6u
+        private const val KEY_DISPLAY_HEIGHT = 7u
         private const val CMD_SHOOT = 1
         private const val CMD_PREVIEW = 2
         private const val RES_SERVICE_OFF = 4
@@ -52,16 +54,15 @@ class ShutterListenerService : BasePebbleListenerService() {
         when (number(KEY_COMMAND)) {
             CMD_PREVIEW -> {
                 val token = number(KEY_REQUEST)?.takeIf { it in 0..255 } ?: return ReceiveResult.Nack
-                // Only the original Time 2 preview build lacked the display flag.
-                val displayColor = if (KEY_DISPLAY_COLOR !in data) true else when (number(KEY_DISPLAY_COLOR)) {
-                    0 -> false
-                    1 -> true
-                    else -> return ReceiveResult.Nack
-                }
+                fun size(key: UInt) = number(key)?.takeIf { it in 1..255 }
+                val screen = WatchScreen(
+                    size(KEY_DISPLAY_WIDTH) ?: return outdatedWatchApp(),
+                    size(KEY_DISPLAY_HEIGHT) ?: return outdatedWatchApp(),
+                    color = number(KEY_DISPLAY_COLOR) == 1)
                 frames.remove(watch)?.cancel()
                 frames[watch] = coroutineScope.launch {
                     val bytes = try {
-                        previewFrame(applicationContext, token.toByte(), displayColor)
+                        previewFrame(applicationContext, token.toByte(), screen)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -88,6 +89,11 @@ class ShutterListenerService : BasePebbleListenerService() {
         // The reply is sent separately so the acknowledgement is not delayed
         coroutineScope.launch { reply(watch, mapOf(KEY_RESULT to PebbleDictionaryItem.UInt8(code))) }
         return ReceiveResult.Ack
+    }
+
+    private fun outdatedWatchApp(): ReceiveResult {
+        ShutterService.logPreview("update the watch app, it did not send its screen size")
+        return ReceiveResult.Nack
     }
 
     private suspend fun reply(watch: WatchIdentifier, data: PebbleDictionary) {

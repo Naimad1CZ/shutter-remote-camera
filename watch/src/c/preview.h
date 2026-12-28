@@ -21,9 +21,9 @@ typedef struct {
   bool color;
   uint8_t palette[16];
 #ifdef PBL_BW
-  uint8_t packed[144 * 168 / 8]; // one bit per pixel on monochrome watches
+  uint8_t packed[PBL_DISPLAY_WIDTH * PBL_DISPLAY_HEIGHT / 8]; // one bit per pixel on monochrome watches
 #else
-  uint8_t packed[7776]; // 108 x 144 at four bits per pixel
+  uint8_t packed[7776]; // 108 x 144 at four bits per pixel, or a full screen at one
 #endif
 } PreviewFrame;
 
@@ -35,7 +35,7 @@ typedef struct {
 } PreviewBounds;
 
 // Largest centered rectangle that shows the entire frame, with square pixels.
-// A 1-bit frame is never enlarged. Repeating only some of its dots makes a visible grid.
+// A 1-bit frame already has the size it takes up on screen, so each dot is drawn once.
 PreviewBounds preview_fit(const PreviewFrame *frame, int width, int height);
 
 // Packed pixels run continuously across rows, most significant bits first.

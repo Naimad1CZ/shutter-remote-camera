@@ -12,6 +12,8 @@ private fun rgb(code: Int): Int {
 
 fun main(args: Array<String>) {
     val (colorWatchDecoder, monoWatchDecoder) = args
+    val time2 = WatchScreen(200, 228, true)
+    val small = WatchScreen(144, 168, false)
     val random = Random(42)
     var token = 255
 
@@ -40,7 +42,7 @@ fun main(args: Array<String>) {
     // A mono watch must get a 1-bit frame even when the colour option is selected.
     // Send an incompressible, maximum-size frame through the smaller watch decoder.
     for (preference in listOf(true, false)) {
-        fun mono(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, displayColor = false, preferColor = preference)
+        fun mono(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, small, preferColor = preference)
         check(mono(4000, 3000) == PreviewCodec.FrameSpec(144, 108, false))
         check(mono(3000, 4000) == PreviewCodec.FrameSpec(126, 168, false))
         val full = mono(1440, 1680)
@@ -53,12 +55,21 @@ fun main(args: Array<String>) {
     }
 
     for (color in listOf(false, true)) {
-        fun emery(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, displayColor = true, preferColor = color)
+        fun emery(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, time2, preferColor = color)
         val (w, h, actualColor) = emery(3000, 4000)
         check(actualColor == color)
-        check((w to h) == if (color) 108 to 144 else 144 to 192)
-        check(emery(4000, 3000) == PreviewCodec.FrameSpec(h, w, color))
-        check(emery(1, 2000) == PreviewCodec.FrameSpec(1, h, color))
+        // Black and white has the exact size of the picture on screen. Colour has to fit into one message.
+        check((w to h) == if (color) 108 to 144 else 171 to 228)
+        check(emery(4000, 3000) == if (color) PreviewCodec.FrameSpec(144, 108, true) else PreviewCodec.FrameSpec(200, 150, false))
+        check(emery(1080, 1920) == if (color) PreviewCodec.FrameSpec(93, 166, true) else PreviewCodec.FrameSpec(128, 228, false))
+        check(emery(1000, 1000) == if (color) PreviewCodec.FrameSpec(124, 124, true) else PreviewCodec.FrameSpec(200, 200, false))
+        check(emery(1, 2000) == PreviewCodec.FrameSpec(1, 228, color))
+        for (sourceWidth in 100..4000 step 97) for (sourceHeight in 100..4000 step 89) {
+            val spec = emery(sourceWidth, sourceHeight)
+            check(spec.width <= 200 && spec.height <= 228)
+            if (color) check(spec.width * spec.height <= 2 * 7776)
+            else check(spec.width == 200 || spec.height == 228)
+        }
         val solid = if (color) 0xf0 else 0xff
         val solidFrame = roundTrip("solid", color, w, h, IntArray(w * h) { rgb(solid) }, true)
         check(solidFrame.all { it == solid.toByte() })
@@ -78,6 +89,7 @@ fun main(args: Array<String>) {
             check(actual.contentEquals(expected)) { "Pixel mismatch in $name" }
         }
         noise(w, h, false)
+        if (!color) noise(200, 228, false) // the largest 1-bit frame
         noise(w - 1, h - 1, true) // Odd row boundaries and mixed literal/repeat blocks.
 
         val gradient = IntArray(w * h) { rgb(0) or ((it % w * 255 / (w - 1)) * 0x010101) }

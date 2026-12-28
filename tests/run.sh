@@ -5,8 +5,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 for test in preview_test preview_interop; do
-    cc -std=c11 -Wall -Wextra -Werror "tests/$test.c" watch/src/c/preview.c -o "$tmp/$test"
-    cc -std=c11 -Wall -Wextra -Werror -DPBL_BW "tests/$test.c" watch/src/c/preview.c -o "$tmp/${test}_bw"
+    cc -std=c11 -Wall -Wextra -Werror -DPBL_DISPLAY_WIDTH=200 -DPBL_DISPLAY_HEIGHT=228 \
+        "tests/$test.c" watch/src/c/preview.c -o "$tmp/$test"
+    cc -std=c11 -Wall -Wextra -Werror -DPBL_BW -DPBL_DISPLAY_WIDTH=144 -DPBL_DISPLAY_HEIGHT=168 \
+        "tests/$test.c" watch/src/c/preview.c -o "$tmp/${test}_bw"
 done
 "$tmp/preview_test"
 "$tmp/preview_test_bw"

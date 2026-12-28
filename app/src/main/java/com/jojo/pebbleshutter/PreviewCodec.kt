@@ -2,7 +2,10 @@ package com.jojo.pebbleshutter
 
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/** What the watch that asked for a frame can show. */
+internal data class WatchScreen(val width: Int, val height: Int, val color: Boolean)
 
 /** Single-message frames. See watch/src/c/preview.c for the inverse operation. */
 internal object PreviewCodec {
@@ -10,28 +13,31 @@ internal object PreviewCodec {
 
     data class FrameSpec(val width: Int, val height: Int, val color: Boolean)
 
-    // Choose the format for this request only. A 144×168 mono display has a 3 KiB inbox.
+    // Pebble accepts up to 8200 bytes per message.
+    private const val MAX_PACKED = 7776
+
+    /**
+     * Black and white uses the exact size of the picture on the watch, so every dot is one pixel. Colour takes
+     * four times the data, so a full screen doesn't fit. Use as many pixels as one message can hold.
+     */
     fun frameSpec(
-        sourceWidth: Int, sourceHeight: Int, displayColor: Boolean, preferColor: Boolean, turns: Int = 0
+        sourceWidth: Int, sourceHeight: Int, screen: WatchScreen, preferColor: Boolean, turns: Int = 0
     ): FrameSpec {
         val width = if (turns % 2 == 0) sourceWidth else sourceHeight
         val height = if (turns % 2 == 0) sourceHeight else sourceWidth
         require(width > 0 && height > 0)
-        val color = displayColor && preferColor
-        val (maxWidth, maxHeight) = when {
-            !displayColor -> 144 to 168
-            color -> if (width > height) 144 to 108 else 108 to 144
-            else -> if (width > height) 192 to 144 else 144 to 192
-        }
-        val scale = min(maxWidth.toDouble() / width, maxHeight.toDouble() / height)
-        return FrameSpec(max(1, (width * scale).roundToInt()), max(1, (height * scale).roundToInt()), color)
+        val color = screen.color && preferColor
+        var scale = min(screen.width.toDouble() / width, screen.height.toDouble() / height)
+        if (color) scale = min(scale, sqrt(2.0 * MAX_PACKED / (width.toDouble() * height)))
+        fun fit(size: Int, limit: Int) = (size * scale + 0.001).toInt().coerceIn(1, limit)
+        return FrameSpec(fit(width, screen.width), fit(height, screen.height), color)
     }
 
     fun encode(token: Byte, pixels: IntArray, width: Int, height: Int, color: Boolean): ByteArray {
-        require(width in 1..192 && height in 1..192 && pixels.size == width * height)
+        require(width in 1..255 && height in 1..255 && pixels.size == width * height)
         val perByte = if (color) 2 else 8
         val packed = ByteArray((pixels.size + perByte - 1) / perByte)
-        require(packed.size <= 7776)
+        require(packed.size <= MAX_PACKED)
         val palette = if (color) ByteArray(16) else ByteArray(0)
         val counts = IntArray(64)
         for (i in pixels.indices) {

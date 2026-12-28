@@ -28,7 +28,7 @@ private const val RETRY = 6
 
 /** Capture one image per request. A shutter press can cancel the wait for the next screenshot.
  * The watch only has room for a short message, so the exact reason for a failure goes to the log. */
-internal suspend fun previewFrame(context: Context, token: Byte, displayColor: Boolean): ByteArray {
+internal suspend fun previewFrame(context: Context, token: Byte, screen: WatchScreen): ByteArray {
     fun error(status: Int, reason: String): ByteArray {
         ShutterService.logPreview(reason)
         return byteArrayOf(token, status.toByte())
@@ -76,7 +76,7 @@ internal suspend fun previewFrame(context: Context, token: Byte, displayColor: B
                 ceil(area.right * w).toInt(), ceil(area.bottom * h).toInt())
             if (crop.isEmpty || crop.left < 0 || crop.top < 0 || crop.right > w || crop.bottom > h)
                 return@withContext needSetup()
-            val spec = PreviewCodec.frameSpec(crop.width(), crop.height(), displayColor, preferColor, turns)
+            val spec = PreviewCodec.frameSpec(crop.width(), crop.height(), screen, preferColor, turns)
             encodeFrame(image, crop, spec, token, turns)
         }
     } finally {

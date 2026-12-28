@@ -1,5 +1,4 @@
 // Shutter Remote: middle takes a photo, Up changes the timer, Down toggles the viewfinder.
-// Temporary, to compare both on a watch: hold Down to show text over the picture or below it.
 #include <pebble.h>
 #include "preview.h"
 
@@ -9,6 +8,8 @@
 #define KEY_REQUEST 3
 #define KEY_FRAME   4
 #define KEY_DISPLAY_COLOR 5
+#define KEY_DISPLAY_WIDTH 6
+#define KEY_DISPLAY_HEIGHT 7
 
 #define CMD_SHOOT   1
 #define CMD_PREVIEW 2
@@ -19,7 +20,6 @@
 #define RES_SERVICE_OFF 4
 
 #define PERSIST_MODE 1
-#define PERSIST_TEXT_OVER 2
 #define TIMER_SECONDS 3
 #define REPLY_TIMEOUT_MS 4000
 #define STATUS_SHOW_MS 3500
@@ -28,7 +28,6 @@
 #define CAMERA_WAIT_MS 10000
 #define FRAME_TIMEOUT_MS 4000
 #define FRAME_RETRIES 2
-#define HOLD_MS 500
 
 static Window *s_window;
 static TextLayer *s_title;
@@ -49,7 +48,6 @@ static char s_big_buf[12];
 static PreviewFrame s_frame;
 static bool s_large_inbox;
 static bool s_preview;
-static bool s_text_over;
 static uint8_t s_token;
 static uint8_t s_retries;
 static AppTimer *s_frame_timer;
@@ -88,6 +86,8 @@ static AppMessageResult send_command(uint8_t command) {
   if (command == CMD_PREVIEW) {
     dict_write_uint8(iter, KEY_REQUEST, s_token);
     dict_write_uint8(iter, KEY_DISPLAY_COLOR, PBL_IF_COLOR_ELSE(1, 0));
+    dict_write_uint8(iter, KEY_DISPLAY_WIDTH, PBL_DISPLAY_WIDTH);
+    dict_write_uint8(iter, KEY_DISPLAY_HEIGHT, PBL_DISPLAY_HEIGHT);
   }
   return app_message_outbox_send();
 }
@@ -242,13 +242,6 @@ static void down_click(ClickRecognizerRef rec, void *ctx) {
   request_frame(NULL);
 }
 
-static void down_hold(ClickRecognizerRef rec, void *ctx) {
-  if (s_countdown || s_waiting) return;
-  s_text_over = !s_text_over;
-  persist_write_bool(PERSIST_TEXT_OVER, s_text_over);
-  set_status(s_text_over ? "Text over picture" : "Text below picture", true);
-}
-
 static void tick_vibe(void) {
   static const uint32_t seg[] = { 40 };
   VibePattern pat = { .durations = seg, .num_segments = 1 };
@@ -300,7 +293,6 @@ static void click_config(void *ctx) {
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
   window_single_click_subscribe(BUTTON_ID_UP, up_click);
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click);
-  window_long_click_subscribe(BUTTON_ID_DOWN, HOLD_MS, down_hold, NULL);
 }
 
 static void inbox_received(DictionaryIterator *iter, void *ctx) {
@@ -351,66 +343,84 @@ static void connection_changed(bool connected) {
   if (s_waiting) fail("Phone disconnected");
 }
 
-// Draw the whole crop using nearest-neighbor sampling, without allocating a
-// second full-size image or drawing thousands of individual graphics primitives.
+// Copy the picture into the framebuffer. This runs for every frame, so it works out
+// the columns only once and repeats finished rows, instead of dividing for each pixel.
 static void draw_frame(GContext *ctx, PreviewBounds rect) {
   GPoint origin = layer_get_frame(window_get_root_layer(s_window)).origin;
   if (origin.x || origin.y) return; // Window is transitioning off screen.
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (!fb) return;
-  int w = rect.width, h = rect.height;
-  // Include both endpoints when the countdown temporarily reduces the viewfinder.
-  int dx = w > 1 ? w - 1 : 1, dy = h > 1 ? h - 1 : 1;
-  for (int y = 0; y < h; y++) {
-    uint8_t *row = gbitmap_get_data_row_info(fb, rect.top + y).data;
-    int start = ((y * (s_frame.height - 1) + dy / 2) / dy) * s_frame.width;
-    for (int x = 0; x < w; x++) {
-      int index = start + (x * (s_frame.width - 1) + dx / 2) / dx;
-      int column = rect.left + x;
-#ifdef PBL_BW
-      // Pebble's 1-bit framebuffer is LSB first. The layer was cleared to black.
-      if (preview_pixel(&s_frame, index) == 0xff) row[column / 8] |= 1u << (column % 8);
-#else
-      row[column] = preview_pixel(&s_frame, index);
+  uint8_t columns[PBL_DISPLAY_WIDTH]; // source column for each column on screen
+  int dx = rect.width > 1 ? rect.width - 1 : 1, dy = rect.height > 1 ? rect.height - 1 : 1;
+  for (int x = 0; x < rect.width; x++) columns[x] = (x * (s_frame.width - 1) + dx / 2) / dx;
+#ifndef PBL_BW
+  int previous = -1;
+  uint8_t *previous_row = NULL;
 #endif
+  for (int y = 0; y < rect.height; y++) {
+    uint8_t *row = gbitmap_get_data_row_info(fb, rect.top + y).data;
+    int source = (y * (s_frame.height - 1) + dy / 2) / dy;
+    size_t start = source * s_frame.width;
+#ifdef PBL_BW
+    // Pebble's 1-bit framebuffer is LSB first. The layer was cleared to black.
+    for (int x = 0; x < rect.width; x++) {
+      int column = rect.left + x;
+      if (preview_pixel(&s_frame, start + columns[x]) == 0xff) row[column / 8] |= 1u << (column % 8);
     }
+#else
+    row += rect.left;
+    if (source == previous) {
+      memcpy(row, previous_row, rect.width);
+    } else {
+      for (int x = 0; x < rect.width; x++) row[x] = preview_pixel(&s_frame, start + columns[x]);
+    }
+    previous = source;
+    previous_row = row;
+#endif
   }
   graphics_release_frame_buffer(ctx, fb);
+}
+
+// Text on a small black label over the bottom of the picture, which stays in place.
+static void draw_label(GContext *ctx, const char *text, GColor color, int width, int height) {
+  const int side = 6;
+  // System fonts leave a gap above the letters. Raise the text so that the label fits tightly around it.
+  int label = 25, raise = 5;
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  GRect box = GRect(0, 0, 2 * width, 40);
+  int w = graphics_text_layout_get_content_size(text, font, box, GTextOverflowModeWordWrap, GTextAlignmentLeft).w;
+  if (w + 2 * side > width) {
+    label = 20;
+    raise = 3;
+    font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+    w = graphics_text_layout_get_content_size(text, font, box, GTextOverflowModeWordWrap, GTextAlignmentLeft).w;
+  }
+  int top = height - label;
+  graphics_fill_rect(ctx, GRect((width - w) / 2 - side, top, w + 2 * side, label), 5, GCornersTop);
+  graphics_context_set_text_color(ctx, color);
+  graphics_draw_text(ctx, text, font, GRect(0, top - raise, width, label + raise), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentCenter, NULL);
 }
 
 static void viewfinder_update(Layer *layer, GContext *ctx) {
   GRect b = layer_get_bounds(layer);
   int width = b.size.w, height = b.size.h;
-  const int footer = 32;
-  const char *status = text_layer_get_text(s_status);
-  bool show_status = !s_countdown && status && *status;
-  const char *text = show_status ? status : text_layer_get_text(s_big);
-  GFont font = fonts_get_system_font(show_status ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_24_BOLD);
-  GRect text_box = GRect(0, height - footer, width, footer);
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, b, 0, GCornerNone);
   if (s_frame.width) {
-    PreviewBounds rect = preview_fit(&s_frame, width, height);
-    // Use the existing black bar for transient text when it fits. Otherwise either
-    // fit the entire image above the text, or cover just the part behind the text.
-    bool show_text = s_countdown || show_status;
-    bool covered = show_text && rect.top + rect.height > height - footer;
-    if (covered && !s_text_over) rect = preview_fit(&s_frame, width, height - footer);
-    draw_frame(ctx, rect);
-    if (!show_text) return;
-    if (covered && s_text_over) {
-      int w = graphics_text_layout_get_content_size(text, font, text_box, GTextOverflowModeTrailingEllipsis,
-                                                    GTextAlignmentCenter).w + 16;
-      graphics_fill_rect(ctx, GRect((width - w) / 2, height - footer, w, footer), 6, GCornersTop);
-    }
+    draw_frame(ctx, preview_fit(&s_frame, width, height));
   } else {
     graphics_context_set_text_color(ctx, GColorWhite);
     graphics_draw_text(ctx, "Waiting for camera", fonts_get_system_font(FONT_KEY_GOTHIC_18),
                        GRect(0, height / 2 - 12, width, 24), GTextOverflowModeWordWrap,
                        GTextAlignmentCenter, NULL);
   }
-  graphics_context_set_text_color(ctx, s_countdown ? PBL_IF_COLOR_ELSE(GColorOrange, GColorWhite) : GColorWhite);
-  graphics_draw_text(ctx, text, font, text_box, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  const char *status = text_layer_get_text(s_status);
+  if (s_countdown) {
+    draw_label(ctx, text_layer_get_text(s_big), PBL_IF_COLOR_ELSE(GColorOrange, GColorWhite), width, height);
+  } else if (status && *status) {
+    draw_label(ctx, status, GColorWhite, width, height);
+  }
 }
 
 static TextLayer *make_layer(Layer *root, GRect r, const char *font, GTextAlignment align) {
@@ -468,13 +478,12 @@ static void window_unload(Window *w) {
 
 int main(void) {
   if (persist_exists(PERSIST_MODE)) s_mode = persist_read_int(PERSIST_MODE) ? 1 : 0;
-  s_text_over = persist_read_bool(PERSIST_TEXT_OVER);
   s_token = (uint8_t)time(NULL);
 
   app_message_register_inbox_received(inbox_received);
   app_message_register_inbox_dropped(inbox_dropped);
   app_message_register_outbox_failed(outbox_failed);
-  // Reserve only one native-size 1-bit frame plus headers on smaller watches.
+  // Pebble allows up to 8200 bytes per message. A 1-bit frame that fills a smaller watch needs under 3072.
   s_large_inbox = app_message_open(PBL_IF_COLOR_ELSE(8192, 3072), 64) == APP_MSG_OK;
   if (!s_large_inbox) app_message_open(64, 64); // Preserve shutter-only operation.
 

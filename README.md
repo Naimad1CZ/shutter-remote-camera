@@ -61,7 +61,7 @@ The orientation sensor helps when a camera locks the interface in portrait. If t
 
 **Upgrading from before 0.7-preview?** Older layouts stay Manual. To enable Auto for one of them, open step 4, tap **Add or update layout** and choose **Looks right** when the suggested frame fits. If your last setup was in 0.4-preview or earlier, use **Set up preview** to enable rotation.
 
-Under **Preview settings**, **Colour when available** sends 16 colours to Pebble Time 2 and a 1-bit preview to monochrome watches. Select **Always black & white** for smaller transfers on Time 2.
+Under **Preview settings**, **Colour when available** sends 16 colours to Pebble Time 2 and a 1-bit preview to monochrome watches. Select **Always black & white** on Time 2 for smaller transfers and a picture with one dot per screen pixel.
 
 ## Watch controls
 

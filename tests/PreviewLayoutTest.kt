@@ -116,7 +116,7 @@ fun main() {
     for (turns in 0..3) {
         val pixels = rotatePreview(expected[0].copyOf(), 3, 2, turns)
         check(pixels.contentEquals(expected[turns]))
-        val spec = PreviewCodec.frameSpec(3000, 4000, false, true, turns)
+        val spec = PreviewCodec.frameSpec(3000, 4000, WatchScreen(144, 168, false), true, turns)
         check(spec == if (turns % 2 == 0) PreviewCodec.FrameSpec(126, 168, false)
             else PreviewCodec.FrameSpec(144, 108, false))
     }
