@@ -10,6 +10,7 @@
 #define KEY_DISPLAY_COLOR 5
 #define KEY_DISPLAY_WIDTH 6
 #define KEY_DISPLAY_HEIGHT 7
+#define KEY_SHOWN 8 // request token of the picture on screen, if any
 
 #define CMD_SHOOT   1
 #define CMD_PREVIEW 2
@@ -46,6 +47,7 @@ static AppTimer *s_status_timer;
 static char s_big_buf[12];
 
 static PreviewFrame s_frame;
+static GBitmap *s_picture; // holds the pixels of s_frame
 static bool s_large_inbox;
 static bool s_preview;
 static uint8_t s_token;
@@ -88,6 +90,7 @@ static AppMessageResult send_command(uint8_t command) {
     dict_write_uint8(iter, KEY_DISPLAY_COLOR, PBL_IF_COLOR_ELSE(1, 0));
     dict_write_uint8(iter, KEY_DISPLAY_WIDTH, PBL_DISPLAY_WIDTH);
     dict_write_uint8(iter, KEY_DISPLAY_HEIGHT, PBL_DISPLAY_HEIGHT);
+    if (s_frame.width) dict_write_uint8(iter, KEY_SHOWN, s_frame.token);
   }
   return app_message_outbox_send();
 }
@@ -146,7 +149,9 @@ static void stop_preview(const char *error) {
   cancel_timer(&s_frame_timeout);
   cancel_timer(&s_camera_timer);
   s_preview = false;
-  memset(&s_frame, 0, sizeof(s_frame));
+  s_frame = (PreviewFrame){0};
+  if (s_picture) gbitmap_destroy(s_picture);
+  s_picture = NULL;
   layer_set_hidden(s_viewfinder, true);
   if (error && !s_waiting && !s_countdown) set_status(error, true);
 }
@@ -158,7 +163,7 @@ static void camera_timeout(void *data) {
 
 static void wait_for_camera(void) {
   // Discard the last picture as soon as the camera is no longer visible.
-  memset(&s_frame, 0, sizeof(s_frame));
+  s_frame.width = 0;
   layer_mark_dirty(s_viewfinder);
   // One deadline for the whole wait, even if a poll is still in flight.
   if (!s_camera_timer) s_camera_timer = app_timer_register(CAMERA_WAIT_MS, camera_timeout, NULL);
@@ -207,12 +212,14 @@ static void receive_frame(const Tuple *tuple) {
   PreviewStatus status = preview_decode(&s_frame, tuple->value->data, tuple->length, s_token);
   if (status == PREVIEW_STALE) return;
   cancel_timer(&s_frame_timeout);
-  if (status != PREVIEW_OK) cancel_timer(&s_frame_timer);
+  if (status != PREVIEW_OK && status != PREVIEW_UNCHANGED) cancel_timer(&s_frame_timer);
   switch (status) {
     case PREVIEW_OK:
+      layer_mark_dirty(s_viewfinder);
+      // fall through
+    case PREVIEW_UNCHANGED: // The screen already shows this picture, so save the redraw.
       cancel_timer(&s_camera_timer);
       s_retries = 0;
-      layer_mark_dirty(s_viewfinder);
       if (!s_frame_timer) next_frame(1); // The interval elapsed during transfer.
       break;
     case PREVIEW_RETRY: retry_preview(PREVIEW_RETRY_MS, "Preview unavailable"); break;
@@ -235,6 +242,14 @@ static void down_click(ClickRecognizerRef rec, void *ctx) {
     set_status("Preview needs a larger inbox", true);
     return;
   }
+  s_picture = gbitmap_create_blank(GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT),
+                                   PBL_IF_COLOR_ELSE(GBitmapFormat8Bit, GBitmapFormat1Bit));
+  if (!s_picture) {
+    set_status("Preview unavailable", true);
+    return;
+  }
+  s_frame.pixels = gbitmap_get_data(s_picture);
+  s_frame.row_bytes = gbitmap_get_bytes_per_row(s_picture);
   s_preview = true;
   s_retries = 0;
   if (!s_countdown) set_status("", false);
@@ -343,44 +358,6 @@ static void connection_changed(bool connected) {
   if (s_waiting) fail("Phone disconnected");
 }
 
-// Copy the picture into the framebuffer. This runs for every frame, so it works out
-// the columns only once and repeats finished rows, instead of dividing for each pixel.
-static void draw_frame(GContext *ctx, PreviewBounds rect) {
-  GPoint origin = layer_get_frame(window_get_root_layer(s_window)).origin;
-  if (origin.x || origin.y) return; // Window is transitioning off screen.
-  GBitmap *fb = graphics_capture_frame_buffer(ctx);
-  if (!fb) return;
-  uint8_t columns[PBL_DISPLAY_WIDTH]; // source column for each column on screen
-  int dx = rect.width > 1 ? rect.width - 1 : 1, dy = rect.height > 1 ? rect.height - 1 : 1;
-  for (int x = 0; x < rect.width; x++) columns[x] = (x * (s_frame.width - 1) + dx / 2) / dx;
-#ifndef PBL_BW
-  int previous = -1;
-  uint8_t *previous_row = NULL;
-#endif
-  for (int y = 0; y < rect.height; y++) {
-    uint8_t *row = gbitmap_get_data_row_info(fb, rect.top + y).data;
-    int source = (y * (s_frame.height - 1) + dy / 2) / dy;
-    size_t start = source * s_frame.width;
-#ifdef PBL_BW
-    // Pebble's 1-bit framebuffer is LSB first. The layer was cleared to black.
-    for (int x = 0; x < rect.width; x++) {
-      int column = rect.left + x;
-      if (preview_pixel(&s_frame, start + columns[x]) == 0xff) row[column / 8] |= 1u << (column % 8);
-    }
-#else
-    row += rect.left;
-    if (source == previous) {
-      memcpy(row, previous_row, rect.width);
-    } else {
-      for (int x = 0; x < rect.width; x++) row[x] = preview_pixel(&s_frame, start + columns[x]);
-    }
-    previous = source;
-    previous_row = row;
-#endif
-  }
-  graphics_release_frame_buffer(ctx, fb);
-}
-
 // Text on a small black label over the bottom of the picture, which stays in place.
 static void draw_label(GContext *ctx, const char *text, GColor color, int width, int height) {
   const int side = 6;
@@ -406,10 +383,10 @@ static void viewfinder_update(Layer *layer, GContext *ctx) {
   GRect b = layer_get_bounds(layer);
   int width = b.size.w, height = b.size.h;
   graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_rect(ctx, b, 0, GCornerNone);
   if (s_frame.width) {
-    draw_frame(ctx, preview_fit(&s_frame, width, height));
+    graphics_draw_bitmap_in_rect(ctx, s_picture, b);
   } else {
+    graphics_fill_rect(ctx, b, 0, GCornerNone);
     graphics_context_set_text_color(ctx, GColorWhite);
     graphics_draw_text(ctx, "Waiting for camera", fonts_get_system_font(FONT_KEY_GOTHIC_18),
                        GRect(0, height / 2 - 12, width, 24), GTextOverflowModeWordWrap,
@@ -469,6 +446,7 @@ static void window_unload(Window *w) {
   cancel_timer(&s_tick_timer);
   cancel_timer(&s_status_timer);
   finish_shoot();
+  if (s_picture) gbitmap_destroy(s_picture);
   layer_destroy(s_viewfinder);
   text_layer_destroy(s_title);
   text_layer_destroy(s_big);

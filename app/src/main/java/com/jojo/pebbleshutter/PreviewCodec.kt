@@ -2,23 +2,59 @@ package com.jojo.pebbleshutter
 
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** What the watch that asked for a frame can show. */
 internal data class WatchScreen(val width: Int, val height: Int, val color: Boolean)
 
-/** Single-message frames. See watch/src/c/preview.c for the inverse operation. */
+/** A single message, and the picture the watch has after drawing it. */
+internal class EncodedFrame(val message: ByteArray, val shown: ShownPicture)
+
+/** A picture before dithering, with three values from 0 to 255 per pixel for colour or one for black and white. */
+internal class ShownPicture(val spec: PreviewCodec.FrameSpec, val tiles: FloatArray)
+
+/**
+ * Pictures in tiles of 8 × 4 pixels, so that a message only needs the tiles that changed.
+ * See watch/src/c/preview.c for the inverse operation.
+ */
 internal object PreviewCodec {
-    private val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
+    data class FrameSpec(val width: Int, val height: Int, val color: Boolean) {
+        val across get() = (width + TILE_WIDTH - 1) / TILE_WIDTH
+        val tiles get() = across * ((height + TILE_HEIGHT - 1) / TILE_HEIGHT)
+    }
 
-    data class FrameSpec(val width: Int, val height: Int, val color: Boolean)
+    private const val TILE_WIDTH = 8
+    private const val TILE_HEIGHT = 4
+    private const val TILE = TILE_WIDTH * TILE_HEIGHT
 
-    // Pebble accepts up to 8200 bytes per message.
-    private const val MAX_PACKED = 7776
+    // Pebble accepts up to 8200 bytes per message, including 8 for the dictionary.
+    private const val MAX_MESSAGE = 8184
+    private const val HEADER = 5
+    private const val COLOR_TILE = 12
+
+    // Tile kinds and their payload
+    private const val KEEP = 0   // still looks right on the watch
+    private const val FLAT = 1   // colour: RGB565. Black and white: two grey levels for 4 × 4 pixels each
+    private const val COARSE = 2 // black and white only: four grey levels for 4 × 2 pixels each
+    private const val FULL = 3   // colour: two RGB565 ends and a 2-bit position between them per pixel. Else all dots
+
+    // Mean square errors that are hard to see, on a scale from 0 to 255. One step of the dither pattern is 5.
+    private const val FLAT_COLOR_ERROR = 16f
+    private const val FLAT_GREY_ERROR = 100f // black and white dots hide more
+    // A tile on the watch can stay if a new one would hardly be better, or if it's off by no more than this. The
+    // limits leave some room for camera noise above the ones for flat tiles.
+    private const val KEEP_COLOR_ERROR = 45f
+    private const val KEEP_GREY_ERROR = 130f
+    private const val KEEP_RATIO = 1.5f
+
+    /** The same 4 × 4 pattern as in preview.c. */
+    private val dither = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 
     /**
-     * Black and white uses the exact size of the picture on the watch, so every dot is one pixel. Colour takes
-     * four times the data, so a full screen doesn't fit. Use as many pixels as one message can hold.
+     * Black and white uses the exact size of the picture on the watch, so every dot is one pixel. In colour a
+     * full screen doesn't fit into one message, so use the largest picture that does.
      */
     fun frameSpec(
         sourceWidth: Int, sourceHeight: Int, screen: WatchScreen, preferColor: Boolean, turns: Int = 0
@@ -27,96 +63,256 @@ internal object PreviewCodec {
         val height = if (turns % 2 == 0) sourceHeight else sourceWidth
         require(width > 0 && height > 0)
         val color = screen.color && preferColor
-        var scale = min(screen.width.toDouble() / width, screen.height.toDouble() / height)
-        if (color) scale = min(scale, sqrt(2.0 * MAX_PACKED / (width.toDouble() * height)))
-        fun fit(size: Int, limit: Int) = (size * scale + 0.001).toInt().coerceIn(1, limit)
-        return FrameSpec(fit(width, screen.width), fit(height, screen.height), color)
+        val scale = min(screen.width.toDouble() / width, screen.height.toDouble() / height)
+        fun spec(scale: Double) = FrameSpec(
+            (width * scale + 0.001).toInt().coerceIn(1, screen.width),
+            (height * scale + 0.001).toInt().coerceIn(1, screen.height), color)
+        if (!color) return spec(scale)
+        val longest = (max(width, height) * scale).toInt()
+        return (longest downTo 1).asSequence().map { spec(it.toDouble() / max(width, height)) }
+            .first { HEADER + it.tiles * COLOR_TILE <= MAX_MESSAGE }
     }
 
-    fun encode(token: Byte, pixels: IntArray, width: Int, height: Int, color: Boolean): ByteArray {
-        require(width in 1..255 && height in 1..255 && pixels.size == width * height)
-        val perByte = if (color) 2 else 8
-        val packed = ByteArray((pixels.size + perByte - 1) / perByte)
-        require(packed.size <= MAX_PACKED)
-        val palette = if (color) ByteArray(16) else ByteArray(0)
-        val counts = IntArray(64)
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            val r = (p ushr 16) and 255
-            val g = (p ushr 8) and 255
-            val b = p and 255
-            val threshold = bayer[(((i / width) and 3) shl 2) or ((i % width) and 3)]
-            if (color) {
-                val bias = (2 * threshold + 1) * 85 / 32
-                val rgb = (((r + bias) / 85) shl 4) or (((g + bias) / 85) shl 2) or ((b + bias) / 85)
-                pixels[i] = rgb // the caller supplies a disposable array
-                counts[rgb]++
-            } else {
-                val luma = (77 * r + 150 * g + 29 * b) ushr 8
-                if (luma >= 16 * threshold + 8) {
-                    val bit = 128 ushr (i and 7)
-                    packed[i / 8] = (packed[i / 8].toInt() or bit).toByte()
+    /**
+     * Encode what differs from [before], the picture the watch still shows. Returns null if it can stay as it is.
+     */
+    fun encode(token: Byte, pixels: IntArray, spec: FrameSpec, before: ShownPicture?): EncodedFrame? {
+        require(spec.width in 1..255 && spec.height in 1..255 && pixels.size == spec.width * spec.height)
+        val values = if (spec.color) WatchColors.correct(pixels) else grey(pixels)
+        val old = before?.takeIf { it.spec == spec }?.tiles
+        val tiles = Tiles(spec, values, old).apply { encode(onlyFull = false) }
+        if (old != null && tiles.unchanged) return null
+        // The list of kinds can cost more than it saves. All tiles in full always fit into one message.
+        var kinds = tiles.packedKinds()
+        if (tiles.size + kinds.size > spec.tiles * tiles.fullBytes) {
+            tiles.encode(onlyFull = true)
+            kinds = ByteArray(0)
+        }
+        val flags = (if (spec.color) 1 else 0) or (if (tiles.onlyFull) 0 else 2)
+        val header = byteArrayOf(token, 0, flags.toByte(), spec.width.toByte(), spec.height.toByte())
+        return EncodedFrame(header + kinds + tiles.payload.copyOf(tiles.size), ShownPicture(spec, tiles.shown))
+    }
+
+    // Dots mix brighter than their nominal value, because the eye averages light. Darken the picture to
+    // compensate, but not fully. That would hide details in the shadows.
+    private fun grey(pixels: IntArray) = FloatArray(pixels.size) {
+        val c = pixels[it]
+        val luma = 0.299f * (c shr 16 and 255) + 0.587f * (c shr 8 and 255) + 0.114f * (c and 255)
+        255 * (luma / 255).pow(1.4f)
+    }
+
+    private class Tiles(private val spec: FrameSpec, private val values: FloatArray, private val old: FloatArray?) {
+        private val channels = if (spec.color) 3 else 1
+        val fullBytes = if (spec.color) COLOR_TILE else TILE / 8
+        val shown = old?.copyOf() ?: FloatArray(spec.tiles * TILE * channels)
+        private val kinds = ByteArray(spec.tiles)
+        val payload = ByteArray(spec.tiles * fullBytes)
+        var size = 0
+        var unchanged = true
+        var onlyFull = false
+
+        private val tile = FloatArray(TILE * channels)
+        private val flat = FloatArray(tile.size)
+        private val full = FloatArray(tile.size)
+        private val best = FloatArray(tile.size)
+
+        fun encode(onlyFull: Boolean) {
+            this.onlyFull = onlyFull
+            size = 0
+            for (t in 0 until spec.tiles) {
+                val left = t % spec.across * TILE_WIDTH
+                val top = t / spec.across * TILE_HEIGHT
+                for (p in 0 until TILE) {
+                    // Repeat the last pixels where a tile reaches over the edge.
+                    val x = min(left + p % TILE_WIDTH, spec.width - 1)
+                    val y = min(top + p / TILE_WIDTH, spec.height - 1)
+                    values.copyInto(tile, p * channels, (y * spec.width + x) * channels, (y * spec.width + x + 1) * channels)
+                }
+                val kind = if (spec.color) color(t * tile.size) else grey(t * tile.size)
+                kinds[t] = kind.toByte()
+                if (kind != KEEP) unchanged = false
+            }
+        }
+
+        /** One bit for each group of 8 tiles that has changes, then two bits for each tile in those groups. */
+        fun packedKinds(): ByteArray {
+            val groups = (spec.tiles + 7) / 8
+            val overview = ByteArray((groups + 7) / 8)
+            val list = ByteArray(groups * 2)
+            var used = 0
+            for (group in 0 until groups) {
+                var bits = 0
+                for (t in group * 8 until group * 8 + 8) bits = bits shl 2 or if (t < spec.tiles) kinds[t].toInt() else KEEP
+                if (bits == 0) continue
+                overview[group / 8] = (overview[group / 8].toInt() or (0x80 shr (group % 8))).toByte()
+                list[used++] = (bits shr 8).toByte()
+                list[used++] = bits.toByte()
+            }
+            return overview + list.copyOf(used)
+        }
+
+        private fun put(value: Int, bytes: Int) {
+            for (i in bytes - 1 downTo 0) payload[size++] = (value shr (8 * i)).toByte()
+        }
+
+        /** Mean square difference between the tile and another version of it. */
+        private fun error(other: FloatArray, offset: Int = 0): Float {
+            var sum = 0f
+            for (i in tile.indices) {
+                val d = tile[i] - other[offset + i]
+                sum += d * d * if (spec.color) WEIGHTS[i % 3] else 1f
+            }
+            return sum / TILE
+        }
+
+        /** How far off the tile on the watch is now. */
+        private fun oldError(offset: Int) =
+            if (onlyFull || old == null) Float.POSITIVE_INFINITY else error(old, offset)
+
+        private fun color(offset: Int): Int {
+            val oldError = oldError(offset)
+            if (oldError < KEEP_COLOR_ERROR) return KEEP
+            val mean = FloatArray(3) { c -> (0 until TILE).sumOf { tile[it * 3 + c].toDouble() }.toFloat() / TILE }
+            val single = rgb565(mean)
+            for (i in flat.indices) flat[i] = expand(single, i % 3).toFloat()
+            val flatError = error(flat)
+            if (!onlyFull && flatError < FLAT_COLOR_ERROR) {
+                put(single, 2)
+                flat.copyInto(shown, offset)
+                return FLAT
+            }
+
+            // Find the two ends of a line through the colours of the tile, then improve them twice.
+            var (a, b) = ends(mean)
+            var bestError = Float.POSITIVE_INFINITY
+            var bestEnds = 0 to 0
+            var bestIndices = 0L
+            for (round in 0..2) {
+                val first = rgb565(a)
+                val last = rgb565(b)
+                val steps = IntArray(12) { (expand(first, it % 3) * (3 - it / 3) + expand(last, it % 3) * (it / 3) + 1) / 3 }
+                var indices = 0L
+                val picked = IntArray(TILE)
+                for (p in 0 until TILE) {
+                    picked[p] = (0..3).minBy { i ->
+                        var d = 0f
+                        for (c in 0..2) d += WEIGHTS[c] * (tile[p * 3 + c] - steps[i * 3 + c]).let { it * it }
+                        d
+                    }
+                    indices = indices shl 2 or picked[p].toLong()
+                    for (c in 0..2) full[p * 3 + c] = steps[picked[p] * 3 + c].toFloat()
+                }
+                val e = error(full)
+                if (e < bestError) {
+                    bestError = e
+                    bestEnds = first to last
+                    bestIndices = indices
+                    full.copyInto(best)
+                }
+                if (round < 2) fit(picked)?.let { a = it.first; b = it.second }
+            }
+            if (oldError <= bestError * KEEP_RATIO) return KEEP
+            if (!onlyFull && flatError <= bestError) {
+                put(single, 2)
+                flat.copyInto(shown, offset)
+                return FLAT
+            }
+            best.copyInto(shown, offset)
+            put(bestEnds.first, 2)
+            put(bestEnds.second, 2)
+            put((bestIndices shr 32).toInt(), 4)
+            put(bestIndices.toInt(), 4)
+            return FULL
+        }
+
+        /** The extremes along the direction in which the colours vary the most. */
+        private fun ends(mean: FloatArray): Pair<FloatArray, FloatArray> {
+            val spread = FloatArray(9)
+            for (p in 0 until TILE) for (i in 0..8)
+                spread[i] += (tile[p * 3 + i / 3] - mean[i / 3]) * (tile[p * 3 + i % 3] - mean[i % 3])
+            var axis = (0..2).maxBy { spread[it * 4] }.let { start -> FloatArray(3) { spread[start * 3 + it] } }
+            repeat(4) {
+                val next = FloatArray(3) { r -> (0..2).sumOf { (spread[r * 3 + it] * axis[it]).toDouble() }.toFloat() }
+                val length = sqrt(next.sumOf { (it * it).toDouble() }).toFloat()
+                if (length > 0) axis = FloatArray(3) { next[it] / length }
+            }
+            var low = Float.POSITIVE_INFINITY
+            var high = Float.NEGATIVE_INFINITY
+            for (p in 0 until TILE) {
+                var along = 0f
+                for (c in 0..2) along += (tile[p * 3 + c] - mean[c]) * axis[c]
+                low = min(low, along)
+                high = max(high, along)
+            }
+            return FloatArray(3) { mean[it] + axis[it] * low } to FloatArray(3) { mean[it] + axis[it] * high }
+        }
+
+        /** Least squares: the ends that fit best if each pixel keeps its position between them. */
+        private fun fit(picked: IntArray): Pair<FloatArray, FloatArray>? {
+            var aa = 0f
+            var ab = 0f
+            var bb = 0f
+            val ta = FloatArray(3)
+            val tb = FloatArray(3)
+            for (p in 0 until TILE) {
+                val b = picked[p] / 3f
+                val a = 1 - b
+                aa += a * a
+                ab += a * b
+                bb += b * b
+                for (c in 0..2) {
+                    ta[c] += a * tile[p * 3 + c]
+                    tb[c] += b * tile[p * 3 + c]
                 }
             }
+            val det = aa * bb - ab * ab
+            if (det < 0.001f) return null
+            return FloatArray(3) { (ta[it] * bb - tb[it] * ab) / det } to FloatArray(3) { (tb[it] * aa - ta[it] * ab) / det }
         }
-        if (color) {
-            val indices = selectPalette(counts, palette)
-            for (i in pixels.indices) {
-                val shift = if (i % 2 == 0) 4 else 0
-                packed[i / 2] = (packed[i / 2].toInt() or (indices[pixels[i]] shl shift)).toByte()
-            }
-        }
-        val payload = compressIfUseful(packed)
-        val flags = (if (color) 1 else 0) or (if (payload !== packed) 2 else 0)
-        return byteArrayOf(token, 0, flags.toByte(), width.toByte(), height.toByte()) + palette + payload
-    }
 
-    // Start with the most common display color. Add the color with the largest aggregate
-    // error until every used color is represented or all 16 slots have been spent.
-    private fun selectPalette(counts: IntArray, palette: ByteArray): IntArray {
-        val index = IntArray(64)
-        val error = IntArray(64) { 100 }
-        for (slot in palette.indices) {
-            val chosen = counts.indices.maxBy { counts[it] * error[it] }
-            palette[slot] = (0xc0 or chosen).toByte() // opaque GColor8
-            for (i in counts.indices) {
-                val dr = (i shr 4) - (chosen shr 4)
-                val dg = ((i shr 2) and 3) - ((chosen shr 2) and 3)
-                val db = (i and 3) - (chosen and 3)
-                val distance = 2 * dr * dr + 3 * dg * dg + db * db
-                if (distance < error[i]) {
-                    error[i] = distance
-                    index[i] = slot
+        private fun grey(offset: Int): Int {
+            val oldError = oldError(offset)
+            if (oldError < KEEP_GREY_ERROR) return KEEP
+            if (!onlyFull) for (kind in intArrayOf(FLAT, COARSE)) {
+                val height = if (kind == FLAT) 4 else 2
+                var levels = 0
+                for (top in 0 until TILE_HEIGHT step height) for (left in 0..4 step 4) {
+                    var sum = 0f
+                    for (y in top until top + height) for (x in left until left + 4) sum += tile[y * TILE_WIDTH + x]
+                    val level = (sum / (4 * height) / 17).roundToInt()
+                    levels = levels shl 4 or level
+                    for (y in top until top + height) for (x in left until left + 4) flat[y * TILE_WIDTH + x] = 17f * level
+                }
+                val error = error(flat)
+                if (error <= FLAT_GREY_ERROR) {
+                    if (oldError <= error * KEEP_RATIO) return KEEP
+                    put(levels, if (kind == FLAT) 1 else 2)
+                    flat.copyInto(shown, offset)
+                    return kind
                 }
             }
+            var dots = 0
+            for (p in 0 until TILE) {
+                val white = tile[p] >= 16 * dither[p / TILE_WIDTH * 4 + p % 4] + 8
+                dots = dots shl 1 or if (white) 1 else 0
+            }
+            put(dots, 4)
+            tile.copyInto(shown, offset)
+            return FULL
         }
-        return index
     }
 
-    // Literal blocks and repeated byte runs, both 1..128 bytes. Only pay for a watch-side
-    // decode if the saving is at least 1/8. Stop as soon as the encoded data would exceed it.
-    internal fun compressIfUseful(raw: ByteArray): ByteArray {
-        val output = ByteArray(raw.size * 7 / 8)
-        var src = 0
-        var dst = 0
-        fun repeated(i: Int) = i + 2 < raw.size && raw[i] == raw[i + 1] && raw[i] == raw[i + 2]
-        while (src < raw.size) {
-            val start = src
-            val limit = min(start + 128, raw.size)
-            if (repeated(src)) {
-                if (dst + 2 > output.size) return raw
-                while (src < limit && raw[src] == raw[start]) src++
-                output[dst++] = (128 or (src - start - 1)).toByte()
-                output[dst++] = raw[start]
-            } else {
-                do { src++ } while (src < limit && !repeated(src))
-                val size = src - start
-                if (dst + 1 + size > output.size) return raw
-                output[dst++] = (size - 1).toByte()
-                raw.copyInto(output, dst, start, src)
-                dst += size
-            }
-        }
-        return output.copyOf(dst)
+    // How much an error in red, green and blue matters
+    private val WEIGHTS = floatArrayOf(2 / 6f, 3 / 6f, 1 / 6f)
+
+    private fun rgb565(c: FloatArray): Int {
+        fun level(value: Float, top: Int) = (value.coerceIn(0f, 255f) * top / 255).roundToInt()
+        return level(c[0], 31) shl 11 or (level(c[1], 63) shl 5) or level(c[2], 31)
+    }
+
+    private fun expand(c: Int, channel: Int): Int = when (channel) {
+        0 -> ((c shr 11) * 510 + 31) / 62
+        1 -> ((c shr 5 and 63) * 510 + 63) / 126
+        else -> ((c and 31) * 510 + 31) / 62
     }
 }

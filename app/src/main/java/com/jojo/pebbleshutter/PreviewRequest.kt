@@ -26,12 +26,39 @@ private const val SERVICE_OFF = 4
 private const val UNSUPPORTED = 5
 private const val RETRY = 6
 
-/** Capture one image per request. A shutter press can cancel the wait for the next screenshot.
+private const val UNCHANGED = 7
+
+private const val CHECK_EVERY_MS = 500L
+private const val ANSWER_AFTER_MS = 2_000L
+
+/** The answer to the watch, and what it shows after drawing it if there's a new picture. */
+internal class PreviewReply(val message: ByteArray, val shown: ShownPicture? = null)
+
+/**
+ * Answer with whatever differs from [before], the picture the watch shows. As long as nothing changes, keep
+ * checking without an answer, so that the watch and its radio can rest. A shutter press can cancel this.
+ */
+internal suspend fun previewFrame(
+    context: Context, token: Byte, screen: WatchScreen, before: ShownPicture?
+): PreviewReply {
+    val started = SystemClock.elapsedRealtime()
+    while (true) {
+        val check = SystemClock.elapsedRealtime()
+        nextPicture(context, token, screen, before)?.let { return it }
+        // The watch gives up after 4 seconds, so let it know in time that the phone is still there.
+        if (check - started >= ANSWER_AFTER_MS) return PreviewReply(byteArrayOf(token, UNCHANGED.toByte()))
+        delay((check + CHECK_EVERY_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+    }
+}
+
+/** Capture one image. Returns null if the watch already shows it.
  * The watch only has room for a short message, so the exact reason for a failure goes to the log. */
-internal suspend fun previewFrame(context: Context, token: Byte, screen: WatchScreen): ByteArray {
-    fun error(status: Int, reason: String): ByteArray {
+private suspend fun nextPicture(
+    context: Context, token: Byte, screen: WatchScreen, before: ShownPicture?
+): PreviewReply? {
+    fun error(status: Int, reason: String): PreviewReply {
         ShutterService.logPreview(reason)
-        return byteArrayOf(token, status.toByte())
+        return PreviewReply(byteArrayOf(token, status.toByte()))
     }
     fun needSetup() = error(NEED_SETUP, "not set up for this camera and Pebble app")
     if (Build.VERSION.SDK_INT < 30) return error(UNSUPPORTED, "needs Android 11 or later")
@@ -74,10 +101,9 @@ internal suspend fun previewFrame(context: Context, token: Byte, screen: WatchSc
             // Round outward so the complete viewfinder stays visible.
             val crop = Rect((area.left * w).toInt(), (area.top * h).toInt(),
                 ceil(area.right * w).toInt(), ceil(area.bottom * h).toInt())
-            if (crop.isEmpty || crop.left < 0 || crop.top < 0 || crop.right > w || crop.bottom > h)
-                return@withContext needSetup()
+            check(Rect(0, 0, w, h).contains(crop)) { "invalid frame $area" }
             val spec = PreviewCodec.frameSpec(crop.width(), crop.height(), screen, preferColor, turns)
-            encodeFrame(image, crop, spec, token, turns)
+            PreviewCodec.encode(token, scaledPixels(image, crop, spec, turns), spec, before)
         }
     } finally {
         image.recycle()
@@ -87,13 +113,13 @@ internal suspend fun previewFrame(context: Context, token: Byte, screen: WatchSc
         store.cameraFraming(layout, turns) != framing) return needSetup()
     if (service.cameraWindow(pkg) != window) return error(NO_CAMERA, "the camera closed or rotated during the capture")
     if (previewTurns(window.rotation, service.deviceTurn) != turns) return error(RETRY, "the phone rotated during the capture")
-    if (frame[1].toInt() == 0) ShutterService.logPreview(
-        "sending ${frame[3].toInt() and 255} × ${frame[4].toInt() and 255} in ${if (frame[2].toInt() and 1 != 0) "colour" else "black and white"}")
-    return frame
+    if (frame == null) return null
+    ShutterService.logPreview(frame.shown.spec.run { "sending $width × $height in ${if (color) "colour" else "black and white"}" })
+    return PreviewReply(frame.message, frame.shown)
 }
 
-private fun encodeFrame(image: Bitmap, crop: Rect, spec: PreviewCodec.FrameSpec, token: Byte, turns: Int): ByteArray {
-    val (width, height, color) = spec
+private fun scaledPixels(image: Bitmap, crop: Rect, spec: PreviewCodec.FrameSpec, turns: Int): IntArray {
+    val (width, height) = spec
     val w = if (turns % 2 == 0) width else height
     val h = if (turns % 2 == 0) height else width
     val scaled = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -117,5 +143,5 @@ private fun encodeFrame(image: Bitmap, crop: Rect, spec: PreviewCodec.FrameSpec,
         if (source !== image) source.recycle()
         scaled.recycle()
     }
-    return PreviewCodec.encode(token, rotatePreview(pixels, w, h, turns), width, height, color)
+    return rotatePreview(pixels, w, h, turns)
 }

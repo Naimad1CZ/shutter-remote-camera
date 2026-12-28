@@ -29,6 +29,7 @@ class ShutterListenerService : BasePebbleListenerService() {
         private const val KEY_DISPLAY_COLOR = 5u
         private const val KEY_DISPLAY_WIDTH = 6u
         private const val KEY_DISPLAY_HEIGHT = 7u
+        private const val KEY_SHOWN = 8u
         private const val CMD_SHOOT = 1
         private const val CMD_PREVIEW = 2
         private const val RES_SERVICE_OFF = 4
@@ -36,6 +37,13 @@ class ShutterListenerService : BasePebbleListenerService() {
 
     // A replacement request, shutter press or watch exit can invalidate a pending frame.
     private val frames = mutableMapOf<WatchIdentifier, Job>()
+
+    // The last picture sent to each watch, with the request that it answered. The watch names the picture it
+    // shows, so if one gets lost the next message contains everything again.
+    private class Sent(val request: Int, val picture: ShownPicture)
+    private val sent = mutableMapOf<WatchIdentifier, Sent>()
+    private val sizes = ArrayList<Int>()
+    private var unchanged = 0
 
     override suspend fun onMessageReceived(
         watchappUUID: UUID,
@@ -60,16 +68,21 @@ class ShutterListenerService : BasePebbleListenerService() {
                     size(KEY_DISPLAY_HEIGHT) ?: return outdatedWatchApp(),
                     color = number(KEY_DISPLAY_COLOR) == 1)
                 frames.remove(watch)?.cancel()
+                val before = sent[watch]?.takeIf { it.request == number(KEY_SHOWN) }?.picture
                 frames[watch] = coroutineScope.launch {
-                    val bytes = try {
-                        previewFrame(applicationContext, token.toByte(), screen)
+                    val answer = try {
+                        previewFrame(applicationContext, token.toByte(), screen, before)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         ShutterService.logPreview("failed with ${e.javaClass.simpleName}: ${e.message}")
-                        byteArrayOf(token.toByte(), 3)
+                        PreviewReply(byteArrayOf(token.toByte(), 3))
                     }
-                    reply(watch, mapOf(KEY_FRAME to PebbleDictionaryItem.Bytes(bytes)))
+                    if (answer.shown != null) {
+                        sent[watch] = Sent(token, answer.shown)
+                        sizes.add(answer.message.size)
+                    } else unchanged++
+                    reply(watch, mapOf(KEY_FRAME to PebbleDictionaryItem.Bytes(answer.message)))
                 }
                 return ReceiveResult.Ack
             }
@@ -126,6 +139,11 @@ class ShutterListenerService : BasePebbleListenerService() {
     override fun onAppClosed(watchappUUID: UUID, watch: WatchIdentifier) {
         if (watchappUUID == WATCHAPP_UUID) {
             frames.remove(watch)?.cancel()
+            sent.remove(watch)
+            if (sizes.isNotEmpty()) ShutterService.log("Preview: ${sizes.size} pictures sent, " +
+                "${sizes.average().toInt()} bytes on average, ${sizes.max()} at most. $unchanged short answers without a picture")
+            sizes.clear()
+            unchanged = 0
             ShutterService.logPreview(null)
             ShutterService.log("Shutter Remote closed on the watch")
         }

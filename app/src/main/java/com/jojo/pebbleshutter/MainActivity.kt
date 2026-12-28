@@ -328,7 +328,7 @@ class MainActivity : Activity() {
             addView(color)
             addView(mono)
         })
-        options.addView(label("Colour uses 16 colours per frame. Black and white sends less data and is automatic on monochrome watches.", 14f, grey), margins(6))
+        options.addView(label("Black and white sends about half as much data, which saves battery on the watch. Monochrome watches always use it.", 14f, grey), margins(6))
         previewForget = button("Turn off preview and forget layouts", primary = false) {
             AlertDialog.Builder(this).setTitle("Forget all preview layouts?")
                 .setMessage("The shutter will still work. You'll need to set up preview again.")

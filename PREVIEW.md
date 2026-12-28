@@ -6,7 +6,7 @@ The watch bundle supports four [Pebble hardware platforms](https://github.com/co
 
 | Watch | Platform | Screen | Default preview |
 | --- | --- | --- | --- |
-| Pebble Time 2 | Emery | 200 × 228, 64 colours | 16 colours per frame |
+| Pebble Time 2 | Emery | 200 × 228, 64 colours | All 64 colours |
 | Pebble Classic and Steel | Aplite | 144 × 168, monochrome | 1 bit per pixel |
 | Pebble 2 | Diorite | 144 × 168, monochrome | 1 bit per pixel |
 | Pebble 2 Duo | Flint | 144 × 168, monochrome | 1 bit per pixel |
@@ -49,58 +49,86 @@ Editing a layout keeps its place in the saved order. Older versions used an unor
 
 ### Timing and framing
 
-The watch targets a 500 ms interval between requests with only one outstanding frame. A slow transfer delays the next request without building up a queue. The watch keeps updating during the three-second countdown, gives the shutter priority when it fires and ignores stale replies. An unanswered request times out after four seconds. The watch then asks again and leaves the last frame on screen. It stops the preview after three failures in a row. If the camera is unavailable, the watch clears the last frame and checks once per second for up to ten seconds. Press **Down** to cancel at any time.
+The watch targets a 500 ms interval between requests with only one outstanding frame. A slow transfer delays the next request without building up a queue. The watch keeps updating during the three-second countdown, gives the shutter priority when it fires and ignores stale replies. While nothing changes, the phone answers only every two seconds. An unanswered request times out after four seconds. The watch then asks again and leaves the last frame on screen. It stops the preview after three failures in a row. If the camera is unavailable, the watch clears the last frame and checks once per second for up to ten seconds. Press **Down** to cancel at any time.
 
 The phone spaces screenshots at least 1,050 ms apart on [Android 11](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-11.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L654) and 350 ms apart on [Android 12 and later](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-12.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L688). Actual refresh rate also depends on capture, encoding and Bluetooth transfer time.
 
 The watch fits the whole selected image on screen and centres it on black. A 3∶4 portrait uses 171 × 228 pixels on Time 2 and 126 × 168 on the monochrome models. A 4∶3 landscape uses 200 × 150 and 144 × 108 respectively. Black and white frames are sent at exactly this size, so every dot is one pixel on the watch. Colour frames don’t fit into one message at full size, so the watch enlarges them. Countdown and status messages appear on a small label over the bottom of the picture, which stays in place.
 
-These emulator screenshots use a test image with a white perimeter and four marked corners. All four edges stay visible. During the timer the label covers a small part of the bottom edge.
+These emulator screenshots show colours roughly as they look on the screen. They use a test image with a white perimeter and four marked corners. All four edges stay visible. During the timer the label covers a small part of the bottom edge.
 
 | Watch | Portrait | Landscape | Countdown |
 | --- | --- | --- | --- |
 | Time 2 | ![Colour portrait with black sides](docs/border-portrait.png) | ![Colour landscape with black bars above and below](docs/border-landscape.png) | ![Countdown on a label over the colour portrait](docs/countdown.png) |
 | 2 Duo | ![Monochrome portrait with black sides](docs/mono-portrait.png) | ![Monochrome landscape with black bars above and below](docs/mono-landscape.png) | ![Countdown on a label over the monochrome portrait](docs/mono-countdown.png) |
 
+## Colours
+
+The Time 2 can show 64 colours. On its reflective screen they look much paler than their nominal values. For example, pure red (255, 0, 0) looks like (227, 84, 98). `WatchColors.kt` contains the look of each colour from the [Pebble tool](https://github.com/coredevices/pebble-tool), which corrects screenshots with it. The phone finds the nominal colour that comes closest after dithering, and applies it to the picture. The table wasn't measured on a Time 2 for this project.
+
+Dithering mixes the 64 colours to imitate the ones in between. The watch does this itself with a regular 4 × 4 pattern at the full resolution of its screen. Error diffusion looks similar, but a small change in the scene would change dots in the rest of the picture. That causes flicker and more traffic.
+
+In black and white the phone darkens the picture a little before dithering, because the eye averages light and not nominal values.
+
 ## Frame format
 
-The existing command key 1, shoot value 1, and shutter result key 2 are unchanged. A preview request contains command value 2, a one-byte token under key 3, an unsigned byte under key 5 indicating the display type (0 for monochrome, 1 for colour) and the screen width and height in pixels under keys 6 and 7. The phone uses these to size the picture for that watch. It rejects requests without a screen size, which come from watch apps before 1.6. The reply is a byte array under key 4.
+The existing command key 1, shoot value 1, and shutter result key 2 are unchanged. A preview request contains:
+
+| Key | Value |
+| --- | --- |
+| 1 | 2, the preview command |
+| 3 | One-byte token of the request |
+| 5 | 1 if the screen has colour, otherwise 0 |
+| 6, 7 | Screen width and height in pixels |
+| 8 | Token of the request that delivered the picture on screen. Missing if there is none. |
+
+The reply is a byte array under key 4.
 
 | Offset | Meaning |
 | --- | --- |
 | 0 | Request token |
 | 1 | Status. A nonzero status ends the message here. |
-| 2 | Bit 0 selects colour, bit 1 selects run-length encoding |
-| 3, 4 | Width and height in pixels |
-| 5 onward | For colour only, 16 opaque GColor8 palette entries followed by packed data. Monochrome starts its packed data at byte 5. |
+| 2 | Bit 0 selects colour, bit 1 announces a list of tile kinds |
+| 3, 4 | Width and height of the picture in pixels |
+| 5 onward | List of kinds if bit 1 is set, then the data for each tile from left to right and top to bottom |
 
-Status codes 1–6 mean setup required, camera unavailable, screenshot failed, service off, Android too old, and retry. Pixels are continuous across rows, high bit or nibble first. A monochrome 1 is white. Colour uses a 16-entry palette chosen from the 64 display colours for each image. The phone applies ordered dithering in both modes.
+Status codes 1–6 mean setup required, camera unavailable, screenshot failed, service off, Android too old, and retry. Status 7 means that the picture on the watch is still right.
 
-The phone scales the selected area to fit the following bounds before encoding. It halves the image repeatedly first, so that fine detail is averaged and not skipped. The largest raw frames fit into a single AppMessage even with 8 bytes of dictionary overhead. Each AppMessage may span multiple Bluetooth packets.
+The picture consists of tiles of 8 × 4 pixels. There are up to four kinds:
 
-| Target and mode | Maximum bounds | Largest raw frame | Inbox |
+| Kind | Colour | Black and white |
+| --- | --- | --- |
+| 0, keep | Nothing. The tile stays as it is on screen. | Same |
+| 1, flat | 2 bytes, one RGB565 colour | 1 byte, two grey levels for 4 × 4 pixels each |
+| 2, coarse | Not used | 2 bytes, four grey levels for 4 × 2 pixels each |
+| 3, full | 12 bytes. Two RGB565 colours, then 2 bits per pixel for a position between them | 4 bytes, one bit per dot |
+
+The list of kinds starts with one bit for each group of 8 tiles that has changes. Two bits per tile follow for each of those groups. Without a list, all tiles are full. The phone leaves it out if it would make the message larger.
+
+The phone remembers what it sent last. If key 8 in a request names a different picture, a message got lost and the phone sends all tiles. Tiles count as unchanged if they are off by no more than typical camera noise, or if a new version would hardly be better. If no tile changed, the phone doesn't answer. It checks the camera every 500 ms and answers as soon as something changes, or with status 7 after two seconds.
+
+The phone scales the selected area before encoding. It halves the image repeatedly first, so that fine detail is averaged and not skipped. Watches accept up to 8,200 bytes per AppMessage, measured with `app_message_inbox_size_maximum()` on Time 2 and 2 Duo in the emulator. The SDK only guarantees 124.
+
+| Target and mode | Picture | Largest message | Inbox |
 | --- | --- | ---: | ---: |
-| Time 2, colour | 15,552 pixels, such as 108 × 144 for 3∶4 or 93 × 166 for 9∶16 | 7,797 B | 8,192 B |
-| Time 2, forced monochrome | 200 × 228 | 5,705 B | 8,192 B |
-| Monochrome watch, either setting | 144 × 168 | 3,029 B | 3,072 B |
-
-For compression, each control byte encodes a length of 1–128 in the low seven bits plus one. With bit 7 set, repeat the next byte. Otherwise copy that many literal bytes. The watch decodes directly into its packed frame buffer with bounds checks. The palette stays uncompressed.
+| Time 2, colour | Up to 681 tiles, such as 126 × 168 for 3∶4 | 8,177 B | 8,192 B |
+| Time 2, forced monochrome | Exact size on screen, up to 200 × 228 | 5,705 B | 8,192 B |
+| Monochrome watch, either setting | Exact size on screen, up to 144 × 168 | 3,029 B | 3,072 B |
 
 ## Radio traffic and power
 
-Watches accept up to 8,200 bytes per AppMessage, measured with `app_message_inbox_size_maximum()` on Time 2 and 2 Duo in the emulator. The SDK only guarantees 124.
+These sizes come from the real encoder with 3∶4 portraits for Time 2. Six sample photos were turned into sequences of ten pictures each, with some noise and flicker added. They exclude dictionary and Bluetooth overhead.
 
-The phone uses run-length encoding only if it saves at least one eighth of the packed pixel data. That cutoff is a starting point for hardware measurements. On complex frames, the phone can skip compression and the watch can copy the packed data directly. Decoding runs is cheap: for a typical 3,461-byte frame it took about 12,000 more instructions than copying (counted with Valgrind on x86) and saved about 1,100 bytes of Bluetooth traffic.
-
-These Time 2 measurements used the Kotlin encoder with sample photos averaged down to size on a desktop. Counts include the preview header and palette, excluding dictionary and Bluetooth overhead.
-
-| Sample | Mono raw | Mono transmitted | Colour raw | Colour transmitted |
+| Scene | Colour, whole picture | Colour, changes | Black and white, whole picture | Black and white, changes |
 | --- | ---: | ---: | ---: | ---: |
-| Matplotlib grace_hopper.jpg | 5,534 B | 3,711 B | 7,784 B | 6,169 B |
-| scikit-learn china.jpg | 3,330 B | 2,126 B | 7,697 B | 6,070 B |
-| scikit-learn flower.jpg | 3,330 B | 1,987 B | 7,697 B | 5,863 B |
+| Nothing moves | 6,632 B | 8 B | 3,375 B | 2 B |
+| Fixed phone, one person moves | 6,705 B | 2,326 B | 3,481 B | 1,270 B |
+| Handheld, slight shaking | 6,630 B | 4,454 B | 3,377 B | 2,195 B |
+| Panning by 3% per picture | 6,508 B | 5,730 B | 3,331 B | 2,755 B |
 
-The savings depend on the scene. The host tests also include noisy inputs where raw packing wins. Byte counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute.
+The watch draws only the tiles that changed. Counted with Valgrind on x86, a whole colour picture took 1.8 million instructions and the changes for one moving person 0.7 million.
+
+Byte and instruction counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute. When the watch app closes, the phone logs how many pictures it sent and their average size.
 
 ## Checks on real devices
 
@@ -119,4 +147,4 @@ The savings depend on the scene. The host tests also include noisy inputs where 
 4. With **Colour when available** selected, switch from Time 2 to a monochrome watch and back. Verify that colour returns automatically. Try **Always black & white** on Time 2. Check framing, lag and shutter response during transfer. Change app, lock the phone and turn preview off. Verify no further images arrive. Check that the watch discards stale images and that a disconnect leaves shutter-only operation usable after reconnecting.
 5. Press **Down** with the camera closed. Open it within ten seconds and check that the preview starts. Repeat without opening the camera and check that the watch stops waiting. Move the camera during the countdown and check that the view changes until the shutter fires.
 6. Turn the phone in both directions with an asymmetric crop. Check that the viewfinder stays upright with all four edges visible. Try a camera with a portrait-locked interface. Save a separate layout in landscape or on a second screen and verify that the original still works.
-7. To isolate compression cost, compare the default build against a test build that uses `val payload = packed` in `PreviewCodec.encode`. Use the same scenes, mode, brightness, charge range, phone distance and received frame count. Record elapsed time, bytes and watch energy per delivered frame using a power monitor if available. Compare equal-duration runs as well, including a preview-off baseline. Repeat to distinguish real differences from battery gauge noise.
+7. To see what sending only changes saves, compare the default build against a test build that always passes `before = null` to `PreviewCodec.encode`. Use the same scenes, mode, brightness, charge range, phone distance and received frame count. Record elapsed time, bytes and watch energy per delivered frame using a power monitor if available. Compare equal-duration runs as well, including a preview-off baseline. Repeat to distinguish real differences from battery gauge noise.

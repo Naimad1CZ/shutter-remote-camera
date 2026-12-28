@@ -61,7 +61,7 @@ The orientation sensor helps when a camera locks the interface in portrait. If t
 
 **Upgrading from before 0.7-preview?** Older layouts stay Manual. To enable Auto for one of them, open step 4, tap **Add or update layout** and choose **Looks right** when the suggested frame fits. If your last setup was in 0.4-preview or earlier, use **Set up preview** to enable rotation.
 
-Under **Preview settings**, **Colour when available** sends 16 colours to Pebble Time 2 and a 1-bit preview to monochrome watches. Select **Always black & white** on Time 2 for smaller transfers and a picture with one dot per screen pixel.
+Under **Preview settings**, **Colour when available** uses all 64 colours of Pebble Time 2 and black and white on monochrome watches. Select **Always black & white** on Time 2 for smaller transfers and a picture with one dot per screen pixel.
 
 ## Watch controls
 
@@ -71,7 +71,7 @@ Under **Preview settings**, **Colour when available** sends 16 colours to Pebble
 | Middle | Press the shutter, start a countdown or cancel a running countdown |
 | Down | Show or hide the preview |
 
-Preview starts off. When enabled it keeps updating through the countdown, pauses for the shutter and resumes after the reply. The watch targets two frames per second. Bluetooth speed and capture time can reduce this rate. Android 11 allows about one screenshot per second. A short vibration on the watch acknowledges a shutter press. A double vibration indicates a problem. The phone doesn’t vibrate when it takes a photo, so that the picture stays sharp. The phone cannot verify that the camera saved the file.
+Preview starts off. When enabled it keeps updating through the countdown, pauses for the shutter and resumes after the reply. The watch targets two frames per second and receives only the parts of the picture that changed. Bluetooth speed and capture time can reduce this rate. Android 11 allows about one screenshot per second. A short vibration on the watch acknowledges a shutter press. A double vibration indicates a problem. The phone doesn’t vibrate when it takes a photo, so that the picture stays sharp. The phone cannot verify that the camera saved the file.
 
 ## Privacy and troubleshooting
 

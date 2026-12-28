@@ -14,7 +14,7 @@ done
 "$tmp/preview_test_bw"
 
 src=app/src/main/java/com/jojo/pebbleshutter
-kotlinc "$src/ShutterButton.kt" "$src/Crop.kt" "$src/AdaptiveCrop.kt" "$src/PreviewLayout.kt" "$src/PreviewCodec.kt" \
+kotlinc "$src/ShutterButton.kt" "$src/Crop.kt" "$src/AdaptiveCrop.kt" "$src/PreviewLayout.kt" "$src/WatchColors.kt" "$src/PreviewCodec.kt" \
     tests/ShutterButtonTest.kt tests/CropTest.kt tests/AdaptiveCropTest.kt tests/PreviewLayoutTest.kt tests/PreviewCodecTest.kt \
     -include-runtime -d "$tmp/tests.jar"
 java -cp "$tmp/tests.jar" com.jojo.pebbleshutter.ShutterButtonTestKt

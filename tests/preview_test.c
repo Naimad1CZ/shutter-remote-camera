@@ -3,16 +3,26 @@
 #include <string.h>
 #include "../watch/src/c/preview.h"
 
-static PreviewFrame frame;
+#ifdef PBL_BW
+enum { ROW_BYTES = 20, BLACK_BYTE = 0 };
+static uint8_t pixels[ROW_BYTES * PBL_DISPLAY_HEIGHT];
+static uint8_t pixel(int x, int y) { return pixels[y * ROW_BYTES + x / 8] >> (x % 8) & 1 ? 0xff : 0xc0; }
+#else
+enum { ROW_BYTES = PBL_DISPLAY_WIDTH, BLACK_BYTE = 0xc0 };
+static uint8_t pixels[ROW_BYTES * PBL_DISPLAY_HEIGHT];
+static uint8_t pixel(int x, int y) { return pixels[y * ROW_BYTES + x]; }
+#endif
+static PreviewFrame frame = {.pixels = pixels, .row_bytes = ROW_BYTES};
+
+static void reset(void) {
+  frame.width = 0;
+  memset(pixels, 0x5a, sizeof(pixels)); // must be cleared by the first picture
+}
 
 static void fit_test(void) {
-  frame.width = 108;
-  frame.height = 144;
-  PreviewBounds portrait = preview_fit(&frame, 200, 228);
+  PreviewBounds portrait = preview_fit(126, 168, 200, 228);
   assert(portrait.left == 14 && portrait.top == 0 && portrait.width == 171 && portrait.height == 228);
-  frame.width = 144;
-  frame.height = 108;
-  PreviewBounds landscape = preview_fit(&frame, 200, 228);
+  PreviewBounds landscape = preview_fit(168, 126, 200, 228);
   assert(landscape.left == 0 && landscape.top == 39 && landscape.width == 200 && landscape.height == 150);
 
   // Every source pixel (including the four corners) must have room on screen.
@@ -21,115 +31,117 @@ static void fit_test(void) {
     int width = screens[s][0], height = screens[s][1];
     for (int w = 1; w <= width; w++) {
       for (int h = 1; h <= height; h++) {
-        frame.width = w;
-        frame.height = h;
-        PreviewBounds r = preview_fit(&frame, width, height);
+        PreviewBounds r = preview_fit(w, h, width, height);
         assert(r.width >= w && r.height >= h);
         assert(r.left >= 0 && r.left + r.width <= width);
         assert(r.top >= 0 && r.top + r.height <= height);
         assert(r.width == width || r.height == height);
         assert((r.width - 1) * w / r.width == w - 1);
         assert((r.height - 1) * h / r.height == h - 1);
-        // The phone sends 1-bit frames at their final size. Each dot must be drawn exactly once.
+        // The phone sends 1-bit pictures at their final size. Each dot must be drawn exactly once.
         if (w == width || h == height) assert(r.width == w && r.height == h);
       }
     }
   }
 }
 
-static void mono_test(void) {
-  // Two five-pixel rows, second row starts partway through the first byte.
-  uint8_t raw[] = {42, 0, 0, 5, 2, 0x85, 0xc0};
-  assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_OK);
-  assert(!frame.color && frame.width == 5 && frame.height == 2);
-  for (size_t i = 0; i < 10; i++) {
-    bool white = i == 0 || i == 5 || i >= 7;
-    assert(preview_pixel(&frame, i) == (white ? 0xff : 0xc0));
-  }
-  assert(preview_decode(&frame, raw, sizeof(raw), 41) == PREVIEW_STALE);
-  assert(preview_pixel(&frame, 0) == 0xff);
-  for (size_t size = 0; size < sizeof(raw); size++)
-    assert(preview_decode(&frame, raw, size, 42) == PREVIEW_INVALID);
-  raw[3] = 0;
-  assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_INVALID);
-  raw[3] = PBL_DISPLAY_WIDTH + 1;
-  assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_INVALID);
-  raw[3] = 5;
-  raw[2] = 4;
-  assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_INVALID);
+// A strip of tiles over the full width of the watch. LIST is the size of the list of kinds.
+enum { W = PBL_DISPLAY_WIDTH, TILES = (W + 7) / 8, TOP = (PBL_DISPLAY_HEIGHT - 3) / 2 };
+enum { GROUPS = (TILES + 7) / 8, LIST = 1 + 2 * GROUPS };
 
-  static uint8_t full[5 + PBL_DISPLAY_WIDTH * PBL_DISPLAY_HEIGHT / 8] = {42, 0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT};
-  full[sizeof(full) - 1] = 1;
+static void mono_test(void) {
+  static uint8_t full[5 + 4 * TILES] = {42, 0, 0, W, 3};
+  full[5] = 0x81;
+  full[6] = 0x40;
+  reset();
   assert(preview_decode(&frame, full, sizeof(full), 42) == PREVIEW_OK);
-  assert(preview_pixel(&frame, PBL_DISPLAY_WIDTH * PBL_DISPLAY_HEIGHT - 1) == 0xff);
+  assert(!frame.color && frame.width == W && frame.height == 3 && frame.token == 42);
+  for (int y = 0; y < PBL_DISPLAY_HEIGHT; y++) {
+    for (int x = 0; x < W; x++) {
+      bool white = (y == TOP && (x == 0 || x == 7)) || (y == TOP + 1 && x == 1);
+      assert(pixel(x, y) == (white ? 0xff : 0xc0));
+    }
+  }
+
+  // Keep the first tile, then use one of each kind.
+  static uint8_t some[5 + LIST + 1 + 2 + 4 * (TILES - 3)] = {43, 0, 2, W, 3, 0xff, 0x1b};
+  memset(some + 7, 0xff, sizeof(some) - 7);
+  uint8_t *payload = some + 5 + LIST;
+  payload[0] = 0xf0; // FLAT: white and black
+  payload[1] = 0x0f; // COARSE: black and white over white and black
+  payload[2] = 0xf0;
+  assert(preview_decode(&frame, some, sizeof(some), 43) == PREVIEW_OK);
+  assert(frame.token == 43 && pixel(0, TOP) == 0xff && pixel(1, TOP) == 0xc0);
+  for (int y = 0; y < 3; y++) {
+    for (int x = 0; x < 4; x++) {
+      assert(pixel(8 + x, TOP + y) == 0xff && pixel(12 + x, TOP + y) == 0xc0);
+      assert(pixel(16 + x, TOP + y) == (y < 2 ? 0xc0 : 0xff) && pixel(20 + x, TOP + y) == (y < 2 ? 0xff : 0xc0));
+    }
+    assert(pixel(W - 1, TOP + y) == 0xff);
+  }
+
+  // Grey level 7 of 15 must light 7 of the 16 dots in the pattern.
+  static uint8_t grey[5 + LIST + TILES] = {44, 0, 2, W, 4, 0xff};
+  memset(grey + 6, 0x55, LIST - 1);
+  memset(grey + 5 + LIST, 0x77, TILES);
+  assert(preview_decode(&frame, grey, sizeof(grey), 44) == PREVIEW_OK);
+  int lit = 0;
+  for (int i = 0; i < 16; i++) lit += pixel(i % 4, (PBL_DISPLAY_HEIGHT - 4) / 2 + i / 4) == 0xff;
+  assert(lit == 7);
+
+  // Nothing may change if a message is invalid.
+  static uint8_t before[sizeof(pixels)];
+  memcpy(before, pixels, sizeof(pixels));
+  for (size_t size = 0; size < sizeof(some); size++)
+    assert(preview_decode(&frame, some, size, 43) == PREVIEW_INVALID);
+  assert(preview_decode(&frame, some, sizeof(some), 42) == PREVIEW_STALE);
+  assert(preview_decode(&frame, some, sizeof(some), 43) == PREVIEW_INVALID); // kept tile of another size
+  some[2] = 4;
+  assert(preview_decode(&frame, some, sizeof(some), 43) == PREVIEW_INVALID);
+  full[3] = 0;
+  assert(preview_decode(&frame, full, sizeof(full), 42) == PREVIEW_INVALID);
+  full[3] = W + 1;
+  assert(preview_decode(&frame, full, sizeof(full), 42) == PREVIEW_INVALID);
+  uint8_t small[] = {42, 0, 0, 8, 4, 1, 2, 3, 4}; // dots can't be enlarged
+  assert(preview_decode(&frame, small, sizeof(small), 42) == PREVIEW_INVALID);
+  assert(!memcmp(before, pixels, sizeof(pixels)) && frame.token == 44);
 }
 
 static void color_test(void) {
+  // Two tiles, enlarged to the width of the screen: pure red, then black to white.
+  uint8_t message[] = {42, 0, 3, 16, 4, 0x80, 0x70, 0, 0xf8, 0x00, 0x00, 0x00, 0xff, 0xff, 0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff};
+  reset();
 #ifdef PBL_BW
-  // A tiny colour image could fit in memory but must still be rejected.
-  uint8_t color[22] = {42, 0, 1, 1, 1};
-  memset(color + 5, 0xff, 16);
-  assert(preview_decode(&frame, color, sizeof(color), 42) == PREVIEW_INVALID);
-  uint8_t oversized[27] = {42, 0, 0, 145, 1};
-  assert(preview_decode(&frame, oversized, 24, 42) == PREVIEW_INVALID);
-  oversized[3] = 1;
-  oversized[4] = 169;
-  assert(preview_decode(&frame, oversized, 27, 42) == PREVIEW_INVALID);
+  assert(preview_decode(&frame, message, sizeof(message), 42) == PREVIEW_INVALID);
 #else
-  uint8_t raw[5 + 16 + 7776] = {42, 0, 1, 108, 144};
-  for (size_t i = 0; i < 16; i++) raw[5 + i] = 0xc0 + i;
-  raw[21] = 0x12;
-  raw[22] = 0xf0;
-  raw[sizeof(raw) - 1] = 0xf5;
-  assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_OK);
-  assert(frame.color && frame.width == 108 && frame.height == 144);
-  assert(preview_pixel(&frame, 108 * 144 - 1) == 0xc5);
-  raw[3]++; // greater than maximum packed buffer
-  assert(preview_decode(&frame, raw, sizeof(raw), 42) == PREVIEW_INVALID);
-
-  raw[3] = 3;
-  raw[4] = 1;
-  assert(preview_decode(&frame, raw, 23, 42) == PREVIEW_OK);
-  assert(preview_pixel(&frame, 0) == 0xc1);
-  assert(preview_pixel(&frame, 1) == 0xc2);
-  assert(preview_pixel(&frame, 2) == 0xcf);
-  for (size_t size = 0; size < 23; size++)
-    assert(preview_decode(&frame, raw, size, 42) == PREVIEW_INVALID);
-  assert(preview_decode(&frame, raw, 24, 42) == PREVIEW_INVALID);
-  raw[2] = 3;
-  raw[21] = 0x81;
-  raw[22] = 0x12;
-  assert(preview_decode(&frame, raw, 23, 42) == PREVIEW_OK);
-  assert(preview_pixel(&frame, 2) == 0xc1);
-  raw[20] = 0; // transparent palette entry
-  assert(preview_decode(&frame, raw, 23, 42) == PREVIEW_INVALID);
+  assert(preview_decode(&frame, message, sizeof(message), 42) == PREVIEW_OK);
+  assert(frame.color && pixel(0, 0) == 0xc0);
+  assert(pixel(0, 100) == 0xf0 && pixel(99, 100) == 0xf0);
+  assert(pixel(100, 90) == 0xc0 && pixel(199, 101) == 0xff);
+  message[6] = 0xb0; // there is no COARSE kind for colour
+  assert(preview_decode(&frame, message, sizeof(message), 42) == PREVIEW_INVALID);
+  message[6] = 0x30;
+  message[0] = 43;
+  memmove(message + 8, message + 10, 12);
+  message[8] = message[9] = 0xff; // red stays, the other tile gets lighter
+  assert(preview_decode(&frame, message, sizeof(message) - 2, 43) == PREVIEW_OK);
+  assert(pixel(0, 100) == 0xf0 && pixel(100, 90) == 0xff);
+  message[3] = 15; // same tiles, but another size
+  assert(preview_decode(&frame, message, sizeof(message) - 2, 43) == PREVIEW_INVALID);
 #endif
-}
-
-static void run_test(void) {
-  uint8_t runs[] = {42, 0, 2, 8, 131, 0xff, 0xab, 1, 0xcd, 0xef, 0x80, 0x55};
-  assert(preview_decode(&frame, runs, sizeof(runs), 42) == PREVIEW_OK);
-  for (size_t i = 0; i < 128; i++) assert(frame.packed[i] == 0xab);
-  assert(frame.packed[128] == 0xcd && frame.packed[129] == 0xef && frame.packed[130] == 0x55);
-  for (size_t size = 0; size < sizeof(runs); size++)
-    assert(preview_decode(&frame, runs, size, 42) == PREVIEW_INVALID);
-  runs[4] = 130; // trailing data
-  assert(preview_decode(&frame, runs, sizeof(runs), 42) == PREVIEW_INVALID);
-  runs[4] = 132; // incomplete output
-  assert(preview_decode(&frame, runs, sizeof(runs), 42) == PREVIEW_INVALID);
-  runs[4] = 1; // repeated run too long
-  assert(preview_decode(&frame, runs, sizeof(runs), 42) == PREVIEW_INVALID);
-  runs[5] = 0x7f; // literal run too long
-  assert(preview_decode(&frame, runs, sizeof(runs), 42) == PREVIEW_INVALID);
 }
 
 static void status_test(void) {
   uint8_t error[] = {42, 1, 0};
-  for (; error[1] <= 6; error[1]++) {
+  frame.width = 1;
+  for (; error[1] <= 7; error[1]++) {
     assert(preview_decode(&frame, error, 2, 42) == error[1]);
     assert(preview_decode(&frame, error, 2, 41) == PREVIEW_STALE);
     assert(preview_decode(&frame, error, 3, 42) == PREVIEW_INVALID);
   }
+  assert(preview_decode(&frame, error, 2, 42) == PREVIEW_INVALID);
+  frame.width = 0;
+  error[1] = PREVIEW_UNCHANGED; // but there is no picture
   assert(preview_decode(&frame, error, 2, 42) == PREVIEW_INVALID);
 }
 
@@ -137,7 +149,6 @@ int main(void) {
   fit_test();
   mono_test();
   color_test();
-  run_test();
   status_test();
   puts("Preview decoder tests passed");
   return 0;

@@ -1,113 +1,123 @@
 package com.jojo.pebbleshutter
 
 import java.util.Random
+import kotlin.math.abs
 
-// Generate exact Pebble RGB levels so lossless cases can compare every decoded pixel.
-private fun rgb(code: Int): Int {
-    val red = (code shr 4) and 3
-    val green = (code shr 2) and 3
-    val blue = code and 3
-    return (0xff shl 24) or (red * 85 shl 16) or (green * 85 shl 8) or (blue * 85)
+private fun rgb(r: Int, g: Int, b: Int) = (0xff shl 24) or (r shl 16) or (g shl 8) or b
+
+/** The real decoder from the watch app. Returns the screen after each message. */
+private class Watch(private val decoder: String, val screen: WatchScreen, private val limit: Int) {
+    private val messages = ArrayList<ByteArray>()
+
+    fun screens(): List<ByteArray> {
+        val process = ProcessBuilder(decoder).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        process.outputStream.use { out ->
+            for (m in messages) out.write(byteArrayOf((m.size shr 8).toByte(), m.size.toByte()) + m)
+        }
+        val size = screen.width * screen.height
+        val output = process.inputStream.use { it.readBytes() }
+        check(process.waitFor() == 0 && output.size == messages.size * size) { "Decoding failed" }
+        return messages.indices.map { output.copyOfRange(it * size, (it + 1) * size) }
+    }
+
+    fun show(frame: EncodedFrame) = frame.also {
+        check(it.message.size + 8 <= limit) { "${it.message.size} bytes" } // including the dictionary
+        messages.add(it.message)
+    }
 }
 
 fun main(args: Array<String>) {
-    val (colorWatchDecoder, monoWatchDecoder) = args
     val time2 = WatchScreen(200, 228, true)
     val small = WatchScreen(144, 168, false)
-    val random = Random(42)
-    var token = 255
+    fun colorWatch() = Watch(args[0], time2, 8192)
+    fun monoWatch() = Watch(args[1], small, 3072)
 
-    fun roundTrip(
-        name: String, color: Boolean, w: Int, h: Int, pixels: IntArray, rle: Boolean? = null,
-        monoWatch: Boolean = false
-    ): ByteArray {
-        val id = token++.toByte() // Exercise 255 to 0 wraparound.
-        val data = PreviewCodec.encode(id, pixels, w, h, color)
-        val flags = data[2].toInt()
-        check(data[0] == id && data[1].toInt() == 0)
-        check((flags and 1 != 0) == color)
-        check(data[3] == w.toByte() && data[4] == h.toByte())
-        check(data.size + 8 <= (if (monoWatch) 3072 else 8192)) // One dictionary entry, including tuple overhead.
-        if (rle != null) check((flags and 2 != 0) == rle)
-        val decoder = if (monoWatch) monoWatchDecoder else colorWatchDecoder
-        val process = ProcessBuilder(decoder).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-        process.outputStream.use { it.write(data) }
-        val decoded = process.inputStream.use { it.readBytes() }
-        check(process.waitFor() == 0 && decoded.size == w * h) { "Decode failed for $name" }
-        val mode = if (color) "color" else "mono"
-        println("$mode ${w}x$h $name: ${data.size} bytes")
-        return decoded
-    }
-
-    // A mono watch must get a 1-bit frame even when the colour option is selected.
-    // Send an incompressible, maximum-size frame through the smaller watch decoder.
+    // Black and white has the exact size of the picture on screen, also if colour is preferred.
     for (preference in listOf(true, false)) {
-        fun mono(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, small, preferColor = preference)
+        fun mono(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, small, preference)
         check(mono(4000, 3000) == PreviewCodec.FrameSpec(144, 108, false))
         check(mono(3000, 4000) == PreviewCodec.FrameSpec(126, 168, false))
-        val full = mono(1440, 1680)
-        check(full == PreviewCodec.FrameSpec(144, 168, false))
-        val expected = ByteArray(full.width * full.height) { if (random.nextBoolean()) -1 else -64 }
-        val pixels = IntArray(expected.size) { rgb(expected[it].toInt()) }
-        val decoded = roundTrip("mono watch, preferColor=$preference", full.color, full.width, full.height,
-            pixels, rle = false, monoWatch = true)
-        check(decoded.contentEquals(expected))
+        check(mono(1440, 1680) == PreviewCodec.FrameSpec(144, 168, false))
+    }
+    fun emery(w: Int, h: Int, color: Boolean) = PreviewCodec.frameSpec(w, h, time2, color)
+    check(emery(3000, 4000, false) == PreviewCodec.FrameSpec(171, 228, false))
+    check(emery(1080, 1920, false) == PreviewCodec.FrameSpec(128, 228, false))
+    // Colour has to fit into one message.
+    check(emery(3000, 4000, true) == PreviewCodec.FrameSpec(126, 168, true))
+    check(emery(4000, 3000, true) == PreviewCodec.FrameSpec(168, 126, true))
+    check(emery(1, 2000, true) == PreviewCodec.FrameSpec(1, 228, true))
+    for (w in 100..4000 step 97) for (h in 100..4000 step 89) {
+        val color = emery(w, h, true)
+        check(color.width <= 200 && color.height <= 228 && 5 + color.tiles * 12 <= 8184)
+        // The shape stays the same, apart from rounding to whole pixels.
+        if (h >= w) check(abs(color.width - color.height.toDouble() * w / h) <= 1)
+        else check(abs(color.height - color.width.toDouble() * h / w) <= 1)
+        val mono = emery(w, h, false)
+        check(mono.width == 200 || mono.height == 228)
     }
 
-    for (color in listOf(false, true)) {
-        fun emery(w: Int, h: Int) = PreviewCodec.frameSpec(w, h, time2, preferColor = color)
-        val (w, h, actualColor) = emery(3000, 4000)
-        check(actualColor == color)
-        // Black and white has the exact size of the picture on screen. Colour has to fit into one message.
-        check((w to h) == if (color) 108 to 144 else 171 to 228)
-        check(emery(4000, 3000) == if (color) PreviewCodec.FrameSpec(144, 108, true) else PreviewCodec.FrameSpec(200, 150, false))
-        check(emery(1080, 1920) == if (color) PreviewCodec.FrameSpec(93, 166, true) else PreviewCodec.FrameSpec(128, 228, false))
-        check(emery(1000, 1000) == if (color) PreviewCodec.FrameSpec(124, 124, true) else PreviewCodec.FrameSpec(200, 200, false))
-        check(emery(1, 2000) == PreviewCodec.FrameSpec(1, 228, color))
-        for (sourceWidth in 100..4000 step 97) for (sourceHeight in 100..4000 step 89) {
-            val spec = emery(sourceWidth, sourceHeight)
-            check(spec.width <= 200 && spec.height <= 228)
-            if (color) check(spec.width * spec.height <= 2 * 7776)
-            else check(spec.width == 200 || spec.height == 228)
-        }
-        val solid = if (color) 0xf0 else 0xff
-        val solidFrame = roundTrip("solid", color, w, h, IntArray(w * h) { rgb(solid) }, true)
-        check(solidFrame.all { it == solid.toByte() })
-
-        fun noise(width: Int, height: Int, mixed: Boolean) {
-            val expected = ByteArray(width * height) { i ->
-                when {
-                    mixed && i >= width * height / 2 -> solid
-                    color -> 0xc0 + random.nextInt(16) * 4
-                    random.nextBoolean() -> 0xff
-                    else -> 0xc0
-                }.toByte()
-            }
-            val pixels = IntArray(expected.size) { rgb(expected[it].toInt()) }
-            val name = if (mixed) "noise + solid" else "noise"
-            val actual = roundTrip(name, color, width, height, pixels, mixed)
-            check(actual.contentEquals(expected)) { "Pixel mismatch in $name" }
-        }
-        noise(w, h, false)
-        if (!color) noise(200, 228, false) // the largest 1-bit frame
-        noise(w - 1, h - 1, true) // Odd row boundaries and mixed literal/repeat blocks.
-
-        val gradient = IntArray(w * h) { rgb(0) or ((it % w * 255 / (w - 1)) * 0x010101) }
-        val ramp = roundTrip("gray ramp", color, w, h, gradient)
-        for (i in ramp.indices) {
-            val x = i % w
-            if (x == 0) check(ramp[i] == 0xc0.toByte())
-            if (x == w - 1) check(ramp[i] == 0xff.toByte())
-            // Compare like positions in the 4x4 dither matrix.
-            if (x >= 4) check(ramp[i] >= ramp[i - 4])
-        }
-        check(ramp.toSet().size == if (color) 4 else 2)
+    val random = Random(42)
+    fun noise(spec: PreviewCodec.FrameSpec) = IntArray(spec.width * spec.height) { random.nextInt() or (0xff shl 24) }
+    fun solid(spec: PreviewCodec.FrameSpec, c: Int) = IntArray(spec.width * spec.height) { c }
+    // A smooth scene with a dark and a light area, and optional camera noise
+    fun scene(spec: PreviewCodec.FrameSpec, noise: Int = 0) = IntArray(spec.width * spec.height) {
+        val x = it % spec.width * 255 / spec.width
+        val y = it / spec.width * 255 / spec.height
+        fun level(v: Int) = (v + if (noise > 0) random.nextInt(2 * noise + 1) - noise else 0).coerceIn(0, 255)
+        rgb(level(x), level((x + y) / 2), level(255 - y))
     }
-    // An input with more than 16 colors must use the reduced, opaque frame palette.
-    val photoNoise = IntArray(108 * 144) { random.nextInt() or (0xff shl 24) }
-    val palette = roundTrip("RGB noise", true, 108, 144, photoNoise, false).toSet()
-    check(palette.size == 16 && palette.all { it.toInt() and 255 >= 0xc0 })
-    val oversized = runCatching { PreviewCodec.encode(0, IntArray(109 * 144), 109, 144, true) }
-    check(oversized.exceptionOrNull() is IllegalArgumentException)
+    fun encode(token: Int, pixels: IntArray, spec: PreviewCodec.FrameSpec, before: ShownPicture? = null) =
+        PreviewCodec.encode(token.toByte(), pixels, spec, before)
+
+    for (watch in listOf(colorWatch(), monoWatch())) for (color in setOf(true, watch.screen.color.not())) {
+        val spec = PreviewCodec.frameSpec(3000, 4000, watch.screen, color)
+        val name = "${watch.screen.width} × ${watch.screen.height}, ${if (spec.color) "colour" else "black and white"}"
+        val full = watch.show(encode(1, scene(spec), spec)!!)
+        // Neither an identical picture nor camera noise is worth a message.
+        check(encode(2, scene(spec), spec, full.shown) == null)
+        check(encode(2, scene(spec, noise = 3), spec, full.shown) == null)
+        // Something small moves. Only the tiles around it may change.
+        val moved = scene(spec)
+        for (y in 40 until 60) for (x in 30 until 50) moved[y * spec.width + x] = rgb(255, 255, 255)
+        val part = watch.show(encode(2, moved, spec, full.shown)!!)
+        check(part.message.size < 400 && part.message.size < full.message.size / 2)
+        // The largest possible message, and one that contains everything although a picture was shown before
+        val worst = watch.show(encode(3, noise(spec), spec, part.shown)!!)
+        val again = watch.show(encode(4, moved, spec, worst.shown)!!)
+        val fresh = watch.show(encode(5, moved, spec)!!)
+        println("$name: ${full.message.size} bytes, part ${part.message.size}, worst ${worst.message.size}")
+
+        val screens = watch.screens().takeLast(5)
+        val left = (watch.screen.width - (if (spec.color) 171 else spec.width)) / 2
+        val scale = if (spec.color) 228.0 / 168 else 1.0
+        fun changedOutside(a: ByteArray, b: ByteArray) = a.indices.count {
+            val x = (it % watch.screen.width - left) / scale
+            val y = it / watch.screen.width / scale
+            a[it] != b[it] && !(x in 22.0..58.0 && y in 34.0..66.0)
+        }
+        check(changedOutside(screens[0], screens[1]) == 0)
+        check(!screens[0].contentEquals(screens[1]))
+        check(screens[3].contentEquals(screens[4])) // no trace of the noise left
+    }
+
+    // Every dot of a detailed black and white picture is sent as is.
+    val dots = monoWatch()
+    val spec = PreviewCodec.FrameSpec(144, 168, false)
+    val checkered = IntArray(144 * 168) { if ((it % 144 + it / 144) % 2 == 0) rgb(255, 255, 255) else rgb(0, 0, 0) }
+    val sharp = dots.show(encode(1, checkered, spec)!!)
+    check(sharp.message.size == 5 + 144 * 168 / 8)
+    dots.screens().single().forEachIndexed { i, c -> check(c.toInt() and 255 == if (checkered[i] == -1) 0xff else 0xc0) }
+
+    // Colours: the dithered result must look like the original on the real screen, where that's possible.
+    val solidSpec = PreviewCodec.FrameSpec(126, 168, true)
+    val wanted = listOf(rgb(0, 0, 0), rgb(255, 255, 255), rgb(128, 128, 128), rgb(60, 60, 60), rgb(200, 90, 100),
+        rgb(90, 130, 90), rgb(60, 100, 150), rgb(230, 200, 170))
+    val colors = colorWatch()
+    for ((i, c) in wanted.withIndex()) colors.show(encode(i, solid(solidSpec, c), solidSpec)!!)
+    for ((i, screen) in colors.screens().withIndex()) {
+        val area = (0 until 160 * 160).map { screen[(30 + it / 160) * 200 + 20 + it % 160].toInt() and 63 }
+        val difference = WatchColors.difference(area, wanted[i])
+        check(difference < 6) { "Colour ${Integer.toHexString(wanted[i])} is off by $difference" }
+    }
     println("Preview codec and watch interop tests passed")
 }
