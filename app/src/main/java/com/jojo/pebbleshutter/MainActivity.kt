@@ -187,15 +187,16 @@ class MainActivity : Activity() {
         val tap = result.unsure
         val dialog = AlertDialog.Builder(this)
             .setPositiveButton("Try again") { _, _ -> learnShutter() }
-            .setNeutralButton("Mark position") { _, _ -> markShutterPosition() }
         if (tap == null) {
             dialog.setTitle("Shutter button not saved")
-                .setMessage("Your camera didn’t report a shutter press. Try again, or mark the button’s position yourself.")
+                .setMessage("Your camera didn’t report a shutter press. Try again and take a photo.\n\n" +
+                    "If that doesn’t help, tap “Point to it”. The camera opens and turns grey after 3 seconds. Then tap where the shutter button is.")
+                .setNeutralButton("Point to it") { _, _ -> markShutterPosition() }
                 .setNegativeButton("Cancel", null)
         } else {
             val name = tap.label?.let { "“$it”" } ?: "a button without a name"
             dialog.setTitle("Was that the shutter?")
-                .setMessage("The last button you pressed was $name. It doesn’t look like the shutter.\n\nTry again and take a photo, or use this button anyway.")
+                .setMessage("The last button you pressed was $name. It doesn’t look like the shutter.\n\nTry again and take a photo. If it really was the shutter, tap “Use it”.")
                 .setNegativeButton("Use it") { _, _ ->
                     withService { it.saveShutter(tap) }
                     showSavedShutter()

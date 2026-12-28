@@ -208,7 +208,8 @@ class ShutterService : AccessibilityService() {
         removeOverlay()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val label = TextView(this).apply {
-            text = "Tap the shutter button"
+            text = "Tap where the shutter button is.\nThis won’t take a photo."
+            gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             textSize = 22f
             setBackgroundColor(0xAA000000.toInt())
@@ -223,6 +224,9 @@ class ShutterService : AccessibilityService() {
             if (ev.action == MotionEvent.ACTION_UP) {
                 val pkg = currentAppPackage()
                 if (pkg != null) store.cameraPackage = pkg
+                // Forget a button saved earlier. Otherwise it would still be pressed instead of this spot.
+                store.viewId = null
+                store.description = null
                 store.tapX = ev.rawX
                 store.tapY = ev.rawY
                 log("Saved the shutter position: ${ev.rawX.toInt()}, ${ev.rawY.toInt()} (app: ${pkg ?: "?"})")
