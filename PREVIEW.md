@@ -51,7 +51,7 @@ Editing a layout keeps its place in the saved order. Older versions used an unor
 
 The watch targets a 500 ms interval between requests with only one outstanding frame. A slow transfer delays the next request without building up a queue. The watch keeps updating during the three-second countdown, gives the shutter priority when it fires and ignores stale replies. While nothing changes, the phone answers only every two seconds. An unanswered request times out after four seconds. The watch then asks again and leaves the last frame on screen. It stops the preview after three failures in a row. If the camera is unavailable, the watch clears the last frame and checks once per second for up to ten seconds. Press **Down** to cancel at any time.
 
-The phone spaces screenshots at least 1,050 ms apart on [Android 11](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-11.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L654) and 350 ms apart on [Android 12 and later](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-12.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L688). Actual refresh rate also depends on capture, encoding and Bluetooth transfer time.
+Android 12 and later reject a second screenshot of the same window within 333 ms, so three updates per second are the limit. The phone spaces screenshots at least 1,050 ms apart on [Android 11](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-11.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L654) and 350 ms apart on [Android 12 and later](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-12.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L688). Actual refresh rate also depends on capture, encoding and Bluetooth transfer time.
 
 The watch fits the whole selected image on screen and centres it on black. A 3∶4 portrait uses 171 × 228 pixels on Time 2 and 126 × 168 on the monochrome models. A 4∶3 landscape uses 200 × 150 and 144 × 108 respectively. Black and white frames are sent at exactly this size, so every dot is one pixel on the watch. Colour frames don’t fit into one message at full size, so the watch enlarges them. Countdown and status messages appear on a small label over the bottom of the picture, which stays in place.
 
@@ -128,7 +128,7 @@ These sizes come from the real encoder with 3∶4 portraits for Time 2. Six samp
 
 The watch draws only the tiles that changed. Counted with Valgrind on x86, a whole colour picture took 1.8 million instructions and the changes for one moving person 0.7 million.
 
-Byte and instruction counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute. When the watch app closes, the phone logs how many pictures it sent and their average size.
+Byte and instruction counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute. When the watch app closes, the phone logs how many pictures it sent, their size and how long each step took. Sending includes the confirmation from the watch, but not drawing the picture.
 
 ## Checks on real devices
 

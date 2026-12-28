@@ -1,5 +1,6 @@
 package com.jojo.pebbleshutter
 
+import android.os.SystemClock
 import io.rebble.pebblekit2.client.BasePebbleListenerService
 import io.rebble.pebblekit2.client.DefaultPebbleSender
 import io.rebble.pebblekit2.common.model.PebbleDictionary
@@ -42,8 +43,7 @@ class ShutterListenerService : BasePebbleListenerService() {
     // shows, so if one gets lost the next message contains everything again.
     private class Sent(val request: Int, val picture: ShownPicture)
     private val sent = mutableMapOf<WatchIdentifier, Sent>()
-    private val sizes = ArrayList<Int>()
-    private var unchanged = 0
+    private var stats = PreviewStats()
 
     override suspend fun onMessageReceived(
         watchappUUID: UUID,
@@ -78,11 +78,10 @@ class ShutterListenerService : BasePebbleListenerService() {
                         ShutterService.logPreview("failed with ${e.javaClass.simpleName}: ${e.message}")
                         PreviewReply(byteArrayOf(token.toByte(), 3))
                     }
-                    if (answer.shown != null) {
-                        sent[watch] = Sent(token, answer.shown)
-                        sizes.add(answer.message.size)
-                    } else unchanged++
-                    reply(watch, mapOf(KEY_FRAME to PebbleDictionaryItem.Bytes(answer.message)))
+                    if (answer.shown != null) sent[watch] = Sent(token, answer.shown)
+                    val started = SystemClock.elapsedRealtime()
+                    val delivered = reply(watch, mapOf(KEY_FRAME to PebbleDictionaryItem.Bytes(answer.message)))
+                    stats.add(answer, if (delivered) SystemClock.elapsedRealtime() - started else null)
                 }
                 return ReceiveResult.Ack
             }
@@ -109,7 +108,8 @@ class ShutterListenerService : BasePebbleListenerService() {
         return ReceiveResult.Nack
     }
 
-    private suspend fun reply(watch: WatchIdentifier, data: PebbleDictionary) {
+    /** Returns true once the watch has confirmed the message. */
+    private suspend fun reply(watch: WatchIdentifier, data: PebbleDictionary): Boolean {
         val sender = DefaultPebbleSender(applicationContext)
         try {
             val result = sender.sendDataToPebble(
@@ -123,10 +123,12 @@ class ShutterListenerService : BasePebbleListenerService() {
                 if (KEY_FRAME in data) ShutterService.logPreview("a frame did not reach the watch: $problem")
                 else ShutterService.log("Could not reply to the watch: $problem")
             }
+            return problem == null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             ShutterService.log("Error replying to the watch: ${e.message}")
+            return false
         } finally {
             sender.close()
         }
@@ -140,10 +142,8 @@ class ShutterListenerService : BasePebbleListenerService() {
         if (watchappUUID == WATCHAPP_UUID) {
             frames.remove(watch)?.cancel()
             sent.remove(watch)
-            if (sizes.isNotEmpty()) ShutterService.log("Preview: ${sizes.size} pictures sent, " +
-                "${sizes.average().toInt()} bytes on average, ${sizes.max()} at most. $unchanged short answers without a picture")
-            sizes.clear()
-            unchanged = 0
+            stats.summary()?.let(ShutterService::log)
+            stats = PreviewStats()
             ShutterService.logPreview(null)
             ShutterService.log("Shutter Remote closed on the watch")
         }

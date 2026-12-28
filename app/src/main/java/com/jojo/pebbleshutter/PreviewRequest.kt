@@ -32,7 +32,9 @@ private const val CHECK_EVERY_MS = 500L
 private const val ANSWER_AFTER_MS = 2_000L
 
 /** The answer to the watch, and what it shows after drawing it if there's a new picture. */
-internal class PreviewReply(val message: ByteArray, val shown: ShownPicture? = null)
+internal class PreviewReply(
+    val message: ByteArray, val shown: ShownPicture? = null, val captureMs: Long = 0, val processMs: Long = 0
+)
 
 /**
  * Answer with whatever differs from [before], the picture the watch shows. As long as nothing changes, keep
@@ -77,6 +79,7 @@ private suspend fun nextPicture(
     val window = service.cameraWindow(pkg) ?: return error(NO_CAMERA,
         "waiting for $pkg, on screen now: ${service.rootInActiveWindow?.packageName ?: "nothing visible"}")
     service.trackOrientation()
+    val requested = SystemClock.elapsedRealtime()
     val result = withTimeoutOrNull(3000) {
         suspendCancellableCoroutine<Pair<Bitmap?, String?>> { pending ->
             service.captureCamera(pkg, window) { bitmap, reason ->
@@ -89,6 +92,7 @@ private suspend fun nextPicture(
         BUSY -> RETRY
         else -> NO_IMAGE
     }, result.second.orEmpty())
+    val captured = SystemClock.elapsedRealtime()
     val layout = PreviewLayout(image.width, image.height, window.rotation)
     val turns = previewTurns(window.rotation, service.deviceTurn)
     val framing = store.cameraFraming(layout, turns)
@@ -115,7 +119,7 @@ private suspend fun nextPicture(
     if (previewTurns(window.rotation, service.deviceTurn) != turns) return error(RETRY, "the phone rotated during the capture")
     if (frame == null) return null
     ShutterService.logPreview(frame.shown.spec.run { "sending $width × $height in ${if (color) "colour" else "black and white"}" })
-    return PreviewReply(frame.message, frame.shown)
+    return PreviewReply(frame.message, frame.shown, captured - requested, SystemClock.elapsedRealtime() - captured)
 }
 
 private fun scaledPixels(image: Bitmap, crop: Rect, spec: PreviewCodec.FrameSpec, turns: Int): IntArray {
