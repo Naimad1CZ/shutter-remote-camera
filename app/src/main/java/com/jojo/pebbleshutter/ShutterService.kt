@@ -68,18 +68,15 @@ class ShutterService : AccessibilityService() {
             synchronized(logLines) { logLines.clear() }
             onLogChanged?.invoke()
         }
-
-        /** Words used to find the shutter button when none has been saved yet (includes Russian and Chinese labels). */
-        private val SHUTTER_WORDS = listOf(
-            "shutter", "capture", "take_photo", "takephoto", "take photo", "shoot",
-            "photo_button", "затвор", "снимок", "снять", "съёмк", "съемк", "фото", "拍照", "快门"
-        )
     }
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var store: Store
     private var learningUntil = 0L
-    private var learned: Boolean? = null
+    private var learned: Learned? = null
+
+    /** What step 2 found out: the shutter was saved, or the last button pressed might not be the shutter. */
+    internal class Learned(val saved: Boolean = false, val unsure: CameraTap? = null)
     private var overlay: View? = null
     internal var nextCaptureAt = 0L
     internal val liveFraming = LiveFraming()
@@ -148,21 +145,23 @@ class ShutterService : AccessibilityService() {
         }
 
         val node = event.source
-        learningUntil = 0L
         if (node == null) {
             log("Tap in $pkg was caught, but the camera did not say which button it was. Use the backup method.")
-            vibrate(2)
             return
         }
-        store.cameraPackage = pkg
         val r = Rect().also { node.getBoundsInScreen(it) }
-        store.viewId = node.viewIdResourceName
-        store.description = node.contentDescription?.toString()
-        store.tapX = r.exactCenterX()
-        store.tapY = r.exactCenterY()
-        learned = true
-        log("Saved the button in $pkg: id=${node.viewIdResourceName ?: "-"}, label=${node.contentDescription ?: "-"}, position=${r.centerX()},${r.centerY()}")
-        vibrate(1)
+        val tap = CameraTap(pkg, node.viewIdResourceName, node.contentDescription?.toString(), r.left, r.top, r.right, r.bottom)
+        val window = Rect().also { node.window?.getBoundsInScreen(it) ?: rootInActiveWindow?.getBoundsInScreen(it) }
+        if (tap.looksLikeShutter(window.width(), window.height(), resources.displayMetrics.density)) {
+            learningUntil = 0L
+            saveShutter(tap)
+            learned = Learned(saved = true)
+            vibrate(1)
+        } else {
+            // Switching cameras or changing a setting first is fine. Keep waiting for the shutter.
+            learned = Learned(unsure = tap)
+            log("Not sure this is the shutter, still waiting: id=${tap.id ?: "-"}, label=${tap.label ?: "-"}, area=$r")
+        }
     }
 
     // ---------- Saving the button ----------
@@ -171,21 +170,30 @@ class ShutterService : AccessibilityService() {
         .queryIntentActivities(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), 0)
         .mapTo(HashSet()) { it.activityInfo.packageName }
 
+    internal fun saveShutter(tap: CameraTap) {
+        store.cameraPackage = tap.pkg
+        store.viewId = tap.id
+        store.description = tap.label
+        store.tapX = tap.x
+        store.tapY = tap.y
+        log("Saved the button in ${tap.pkg}: id=${tap.id ?: "-"}, label=${tap.label ?: "-"}, position=${tap.x.toInt()},${tap.y.toInt()}")
+    }
+
     /** Waits for the user to press the shutter in the camera and remembers which button it was. */
     fun startLearning(seconds: Int) {
         learningUntil = System.currentTimeMillis() + seconds * 1000L
-        learned = false
+        learned = Learned()
         log("Waiting for you to press the shutter in the camera (up to $seconds s)...")
         main.postDelayed({
             if (learningUntil != 0L && System.currentTimeMillis() >= learningUntil) {
                 learningUntil = 0L
-                log("No tap caught. The camera may not report its buttons, so use the backup method.")
+                log("Stopped waiting for the shutter. The camera may not report its buttons, so use the backup method.")
             }
         }, seconds * 1000L + 200)
     }
 
-    /** Returns whether the button was saved, or null if there was nothing to learn. */
-    fun stopLearning(): Boolean? {
+    /** Returns null if there was nothing to learn. */
+    internal fun stopLearning(): Learned? {
         learningUntil = 0L
         return learned.also { learned = null }
     }

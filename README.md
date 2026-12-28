@@ -11,7 +11,7 @@ This development branch adds optional preview to [Jojo's Shutter Remote](https:/
 1. Install the Android debug APK built from this branch. Shutter control works on Android 8 or later. Preview requires Android 11 or later and a camera app that allows screenshots.
 2. Open [shutter-remote.pbw](watch/shutter-remote.pbw) with the Pebble phone app. Allow the Android companion to communicate with your watch if prompted.
 3. In **Shutter Remote** on the phone, enable its accessibility service. If Android disables the switch for a sideloaded app, review the app's permissions before choosing **Allow restricted settings** in Android's app info menu.
-4. In step 2 of the app, tap **Open camera** and press the shutter once. This takes a photo and teaches Shutter Remote which button to press. You're ready to use the shutter from your watch.
+4. In step 2 of the app, tap **Open camera** and press the shutter once. This takes a photo and teaches Shutter Remote which button to press. You can switch cameras or change settings first. You're ready to use the shutter from your watch.
 
 The development builds share the original Android package name and watch UUID. Android rejects an update signed with another key. If you choose to uninstall the old phone app to test a different build, its setup will be lost. Installing the watch build replaces the original watch app.
 

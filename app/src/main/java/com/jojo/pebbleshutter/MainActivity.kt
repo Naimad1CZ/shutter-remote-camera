@@ -94,13 +94,7 @@ class MainActivity : Activity() {
         // Step 2
         val step2 = card(2, "Set the shutter button", "Tap the shutter once in your camera. This takes a photo and shows Shutter Remote which button to press. Then return here.")
         step2.addView(button("Open camera", primary = true) {
-            withService {
-                if (openCamera()) {
-                    testResult.visibility = View.GONE
-                    setBadge(badges[2], 3, false)
-                    it.startLearning(30)
-                }
-            }
+            learnShutter()
         }, margins(top = 12))
         shutterSteps.addView(step2, margins(top = 12))
 
@@ -180,20 +174,44 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Say which button was saved, so a tap on the wrong one doesn't go unnoticed. */
-    private fun showLearned(saved: Boolean) {
-        if (saved) {
-            val button = store.description?.let { "“$it”" } ?: "the shutter button"
-            val camera = store.cameraPackage?.let {
-                runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(it, 0)) }.getOrNull()
-            } ?: "your camera"
-            Toast.makeText(this, "Saved $button in $camera.", Toast.LENGTH_LONG).show()
-            return
+    private fun learnShutter() = withService {
+        if (openCamera()) {
+            testResult.visibility = View.GONE
+            setBadge(badges[2], 3, false)
+            it.startLearning(120)
         }
-        AlertDialog.Builder(this).setTitle("Shutter button not saved")
-            .setMessage("Your camera didn’t report a shutter press. Try step 2 again, or mark the button’s position yourself.")
-            .setPositiveButton("Mark position") { _, _ -> markShutterPosition() }
-            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showLearned(result: ShutterService.Learned) {
+        if (result.saved) return showSavedShutter()
+        val tap = result.unsure
+        val dialog = AlertDialog.Builder(this)
+            .setPositiveButton("Try again") { _, _ -> learnShutter() }
+            .setNeutralButton("Mark position") { _, _ -> markShutterPosition() }
+        if (tap == null) {
+            dialog.setTitle("Shutter button not saved")
+                .setMessage("Your camera didn’t report a shutter press. Try again, or mark the button’s position yourself.")
+                .setNegativeButton("Cancel", null)
+        } else {
+            val name = tap.label?.let { "“$it”" } ?: "a button without a name"
+            dialog.setTitle("Was that the shutter?")
+                .setMessage("The last button you pressed was $name. It doesn’t look like the shutter.\n\nTry again and take a photo, or use this button anyway.")
+                .setNegativeButton("Use it") { _, _ ->
+                    withService { it.saveShutter(tap) }
+                    showSavedShutter()
+                    refresh()
+                }
+        }
+        dialog.show()
+    }
+
+    /** Name the button, so that a wrong one doesn't go unnoticed. */
+    private fun showSavedShutter() {
+        val button = store.description?.let { "“$it”" } ?: "the shutter button"
+        val camera = store.cameraPackage?.let {
+            runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(it, 0)) }.getOrNull()
+        } ?: "your camera"
+        Toast.makeText(this, "Saved $button in $camera.", Toast.LENGTH_LONG).show()
     }
 
     private fun markShutterPosition() = withService { if (openCamera()) it.startTapCalibration(3000) }
