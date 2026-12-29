@@ -10,6 +10,7 @@ import io.rebble.pebblekit2.common.model.TransmissionResult
 import io.rebble.pebblekit2.common.model.WatchIdentifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -44,6 +45,12 @@ class ShutterListenerService : BasePebbleListenerService() {
     private class Sent(val request: Int, val picture: ShownPicture)
     private val sent = mutableMapOf<WatchIdentifier, Sent>()
     private var stats = PreviewStats()
+    private var idle: Job? = null
+
+    private fun logStats() {
+        stats.summary()?.let(ShutterService::log)
+        stats = PreviewStats()
+    }
 
     override suspend fun onMessageReceived(
         watchappUUID: UUID,
@@ -68,6 +75,13 @@ class ShutterListenerService : BasePebbleListenerService() {
                     size(KEY_DISPLAY_HEIGHT) ?: return outdatedWatchApp(),
                     color = number(KEY_DISPLAY_COLOR) == 1)
                 frames.remove(watch)?.cancel()
+                stats.requested(SystemClock.elapsedRealtime())
+                // The watch doesn't say when the preview is turned off.
+                idle?.cancel()
+                idle = coroutineScope.launch {
+                    delay(6_000)
+                    logStats()
+                }
                 val before = sent[watch]?.takeIf { it.request == number(KEY_SHOWN) }?.picture
                 frames[watch] = coroutineScope.launch {
                     val answer = try {
@@ -81,7 +95,8 @@ class ShutterListenerService : BasePebbleListenerService() {
                     if (answer.shown != null) sent[watch] = Sent(token, answer.shown)
                     val started = SystemClock.elapsedRealtime()
                     val delivered = reply(watch, mapOf(KEY_FRAME to PebbleDictionaryItem.Bytes(answer.message)))
-                    stats.add(answer, if (delivered) SystemClock.elapsedRealtime() - started else null)
+                    stats.add(answer, started, if (delivered) SystemClock.elapsedRealtime() else null)
+                    if (answer.failed) logStats() // such as after leaving the camera
                 }
                 return ReceiveResult.Ack
             }
@@ -142,8 +157,8 @@ class ShutterListenerService : BasePebbleListenerService() {
         if (watchappUUID == WATCHAPP_UUID) {
             frames.remove(watch)?.cancel()
             sent.remove(watch)
-            stats.summary()?.let(ShutterService::log)
-            stats = PreviewStats()
+            idle?.cancel()
+            logStats()
             ShutterService.logPreview(null)
             ShutterService.log("Shutter Remote closed on the watch")
         }

@@ -128,7 +128,7 @@ These sizes come from the real encoder with 3∶4 portraits for Time 2. Six samp
 
 The watch draws only the tiles that changed. Counted with Valgrind on x86, a whole colour picture took 1.8 million instructions and the changes for one moving person 0.7 million.
 
-Byte and instruction counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute. When the watch app closes, the phone logs how many pictures it sent, their size and how long each step took. Sending includes the confirmation from the watch, but not drawing the picture.
+Byte and instruction counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute. When you leave the camera, stop the preview or close the watch app, the phone logs how many pictures it sent, their size and how long each step took. Sending includes the confirmation from the watch, but not drawing the picture.
 
 ## Checks on real devices
 

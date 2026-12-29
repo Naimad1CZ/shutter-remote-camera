@@ -30,11 +30,14 @@ private const val UNCHANGED = 7
 
 private const val CHECK_EVERY_MS = 500L
 private const val ANSWER_AFTER_MS = 2_000L
+private const val CAMERA_GRACE_MS = 1_000L
 
 /** The answer to the watch, and what it shows after drawing it if there's a new picture. */
 internal class PreviewReply(
     val message: ByteArray, val shown: ShownPicture? = null, val captureMs: Long = 0, val processMs: Long = 0
-)
+) {
+    val failed get() = message[1].toInt() !in intArrayOf(0, RETRY, UNCHANGED)
+}
 
 /**
  * Answer with whatever differs from [before], the picture the watch shows. As long as nothing changes, keep
@@ -46,14 +49,18 @@ internal suspend fun previewFrame(
     val started = SystemClock.elapsedRealtime()
     while (true) {
         val check = SystemClock.elapsedRealtime()
-        nextPicture(context, token, screen, before)?.let { return it }
+        val answer = nextPicture(context, token, screen, before)
+        // While the phone is being turned, the camera can be missing for a moment. Leave the picture on the watch.
+        val brief = before != null && check - started < CAMERA_GRACE_MS
+        if (answer != null && !(brief && answer.message[1].toInt() == NO_CAMERA)) return answer
         // The watch gives up after 4 seconds, so let it know in time that the phone is still there.
-        if (check - started >= ANSWER_AFTER_MS) return PreviewReply(byteArrayOf(token, UNCHANGED.toByte()))
+        if (check - started >= ANSWER_AFTER_MS)
+            return PreviewReply(byteArrayOf(token, (if (before == null) RETRY else UNCHANGED).toByte()))
         delay((check + CHECK_EVERY_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0))
     }
 }
 
-/** Capture one image. Returns null if the watch already shows it.
+/** Capture one image. Returns null if the watch already shows it, or if the phone was turned meanwhile.
  * The watch only has room for a short message, so the exact reason for a failure goes to the log. */
 private suspend fun nextPicture(
     context: Context, token: Byte, screen: WatchScreen, before: ShownPicture?
@@ -87,6 +94,9 @@ private suspend fun nextPicture(
             }
         }
     } ?: return error(NO_IMAGE, "the screenshot took longer than 3 s")
+    // Turning the phone also changes the camera window. That's no reason to clear the picture on the watch.
+    fun turned() = service.cameraWindow(pkg).let { it != null && it != window }
+    if (result.first == null && turned()) return null
     val image = result.first ?: return error(when (result.second) {
         OPEN_CAMERA -> NO_CAMERA
         BUSY -> RETRY
@@ -115,8 +125,8 @@ private suspend fun nextPicture(
     // Consent, activity and the selected companion may have changed during capture/encoding.
     if (picker.getCurrentlySelectedApp() != recipient || store.previewRecipient != recipient ||
         store.cameraFraming(layout, turns) != framing) return needSetup()
-    if (service.cameraWindow(pkg) != window) return error(NO_CAMERA, "the camera closed or rotated during the capture")
-    if (previewTurns(window.rotation, service.deviceTurn) != turns) return error(RETRY, "the phone rotated during the capture")
+    if (turned() || previewTurns(window.rotation, service.deviceTurn) != turns) return null
+    if (service.cameraWindow(pkg) != window) return error(NO_CAMERA, "the camera closed during the capture")
     if (frame == null) return null
     ShutterService.logPreview(frame.shown.spec.run { "sending $width × $height in ${if (color) "colour" else "black and white"}" })
     return PreviewReply(frame.message, frame.shown, captured - requested, SystemClock.elapsedRealtime() - captured)
