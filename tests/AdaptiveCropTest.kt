@@ -50,14 +50,16 @@ fun main() {
     check(portrait { _, y -> if (y in 99..609) light else black } == saved)
     check(portrait { _, y -> if (y in 60..699) 0xff070707.toInt() else black } == saved)
     check(portrait { _, y -> if (y in 60..699) 0xff101010.toInt() else black } == saved)
-    // A shadow adjoining the top panel could otherwise look like a 3:2 frame.
+    // A shadow adjoining the top panel must not look like a 3:2 frame. Unlike the panel, it has some texture.
     check(portrait { x, y ->
         when (y) {
             in 60..159 -> black or (x % 11)
             in 160..699 -> light
             else -> black
         }
-    } == saved)
+    } == wide)
+    // The round shutter button can reach into the picture.
+    check(portrait { x, y -> if (y in 60..699 || (y in 680..720 && x in 150..210)) light else black } == wide)
     val inset = Crop(0.1f, 0.1f, 0.9f, 0.9f)
     check(!inset.canFollowBorders && Crop().canFollowBorders)
     check(adaptiveCrop(360, 800, inset) { _, _ -> error("Unsupported frame should stay fixed") } == null)

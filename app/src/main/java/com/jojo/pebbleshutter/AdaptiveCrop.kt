@@ -36,12 +36,14 @@ internal fun adaptiveCrop(width: Int, height: Int, saved: Crop, pixel: (Int, Int
         }
         return dark
     }
-    // Shadows usually contain some texture even when every sample looks black.
-    fun separator(line: Int): Boolean {
-        val first = sample(line, probes[0])
-        if (peak(first) > 14) return false
-        for (i in 1 until probes.size) if (sample(line, probes[i]) != first) return false
-        return true
+    // The exact black of a panel, or null. Shadows usually contain some texture even when every sample looks
+    // black. A round shutter button can cover the middle of a panel's first lines.
+    fun separator(line: Int): Int? {
+        val left = sample(line, 3)
+        val right = sample(line, 13)
+        val color = if (left == right) left else sample(line, 1).takeIf { it == left || it == right } ?: return null
+        if (peak(color) > 14) return null
+        return color.takeIf { probes.count { sample(line, it) == color } >= 11 }
     }
     // A thin separator can also sit against a flat grey panel. A pair of
     // black lines inside the photograph alone is insufficient evidence.
@@ -61,16 +63,18 @@ internal fun adaptiveCrop(width: Int, height: Int, saved: Crop, pixel: (Int, Int
         fun line(i: Int) = if (reverse) length - 1 - i else i
         var candidate: Edge? = null
         for (inset in length / 2 downTo margin) {
-            if (!separator(line(inset - 1))) continue
-            // Look for a sustained transition into scene content on the inside.
-            if (darkCount(line(inset)) >= 8 || darkCount(line(inset + margin / 2)) >= 8 ||
-                darkCount(line(inset + margin)) >= 8) continue
+            val panel = separator(line(inset - 1)) ?: continue
+            // Look for a sustained transition into scene content on the inside. It can be almost black too,
+            // but it won't have the exact colour of the panel.
+            fun panelCount(line: Int) = probes.count { sample(line, it) == panel }
+            if (panelCount(line(inset)) >= 8 || panelCount(line(inset + margin / 2)) >= 8 ||
+                panelCount(line(inset + margin)) >= 8) continue
             val backing = (1..5).count { darkCount(line(inset - it * inset / 6)) >= 9 }
             if (backing >= 3) return Edge(inset, true)
             // A row of buttons can obscure most of a panel. Only use this
             // weaker edge if there's no stronger one further out.
             if (candidate == null && (greyPanel(line(inset - 2)) ||
-                    (backing == 2 && separator(line(inset - 2))))) {
+                    (backing == 2 && separator(line(inset - 2)) != null))) {
                 candidate = Edge(inset, false)
             }
         }

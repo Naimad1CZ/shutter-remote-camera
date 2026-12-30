@@ -67,5 +67,20 @@ fun main() {
     expect(detectCrop(200, 400) { x, y -> if (x in 60..120 && y in 120..240) bright else black }, Crop())
     expect(detectCrop(200, 400) { _, _ -> black }, Crop())
     expect(detectCrop(1, 1) { _, _ -> black }, Crop())
+    // The scene is almost black along one edge, but not in the exact colour of the panels. Phone with a 4:3 picture:
+    fun camera(shadow: IntRange, level: Int) = { x: Int, y: Int ->
+        when {
+            y !in 126..845 -> if (y in 920..1020 && x in 220..320) bright else black // shutter button
+            y in shadow -> 0xff000000.toInt() or (level + ((x * 73856093) xor (y * 19349663) ushr 9) % 5) // camera noise
+            else -> bright
+        }
+    }
+    val fourThirds = Crop(top = 126f / 1170, bottom = 846f / 1170)
+    for (shadow in listOf(800..845, 600..845, 126..160, 126..400)) for (level in listOf(0, 9))
+        expect(detectCrop(540, 1170, camera(shadow, level)), fourThirds)
+    // Stripes in the same black, such as a keyboard, can hide an edge. Then the shape of the picture tells where it is.
+    for (stripes in listOf(780..845, 126..190))
+        expect(detectCrop(540, 1170) { x, y -> if (y in stripes && y % 6 in 1..4) black else camera(0..0, 0)(x, y) }, fourThirds)
+    check(fourThirds.isCameraShape(540, 1170) && !Crop(top = 126f / 1170).isCameraShape(540, 1170))
     println("Crop detection checks passed")
 }

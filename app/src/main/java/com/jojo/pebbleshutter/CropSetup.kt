@@ -167,6 +167,7 @@ internal class CropSetup(
             // The setup detector is only a suggestion when there is no frame to test.
             val area = tested?.forImage(raw.width, raw.height, bitmap::getPixel)
                 ?: detectCrop(raw.width, raw.height, bitmap::getPixel)
+            ShutterService.log("Preview setup: " + describeScreen(raw.width, raw.height, area, bitmap::getPixel))
             val scale = minOf(1f, 960f / maxOf(bitmap.width, bitmap.height))
             val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
                 (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
