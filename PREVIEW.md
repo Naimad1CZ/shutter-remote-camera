@@ -49,7 +49,7 @@ Editing a layout keeps its place in the saved order. Older versions used an unor
 
 ### Timing and framing
 
-The watch targets a 500 ms interval between requests with only one outstanding frame. A slow transfer delays the next request without building up a queue. The watch keeps updating during the three-second countdown, gives the shutter priority when it fires and ignores stale replies. While nothing changes, the phone answers only every two seconds. An unanswered request times out after four seconds. The watch then asks again and leaves the last frame on screen. It stops the preview after three failures in a row. If the camera is unavailable, the watch clears the last frame and checks once per second for up to ten seconds. Press **Down** to cancel at any time.
+The watch asks for a new frame at most every 330 ms, with only one outstanding. The phone sets the actual rate. It takes a screenshot every 500 ms, or every 350 ms with **Smoother preview** turned on. A slow transfer delays the next request without building up a queue. The watch keeps updating during the three-second countdown, gives the shutter priority when it fires and ignores stale replies. While nothing changes, the phone answers only every two seconds. An unanswered request times out after four seconds. The watch then asks again and leaves the last frame on screen. It stops the preview after three failures in a row. If the camera is unavailable, the watch clears the last frame and checks once per second for up to ten seconds. Press **Down** to cancel at any time.
 
 Android 12 and later reject a second screenshot of the same window within 333 ms, so three updates per second are the limit. The phone spaces screenshots at least 1,050 ms apart on [Android 11](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-11.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L654) and 350 ms apart on [Android 12 and later](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-12.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L688). Actual refresh rate also depends on capture, encoding and Bluetooth transfer time.
 
@@ -105,7 +105,7 @@ The picture consists of tiles of 8 × 4 pixels. There are up to four kinds:
 
 The list of kinds starts with one bit for each group of 8 tiles that has changes. Two bits per tile follow for each of those groups. Without a list, all tiles are full. The phone leaves it out if it would make the message larger.
 
-The phone remembers what it sent last. If key 8 in a request names a different picture, a message got lost and the phone sends all tiles. Tiles count as unchanged if they are off by no more than typical camera noise, or if a new version would hardly be better. If no tile changed, the phone doesn't answer. It checks the camera every 500 ms and answers as soon as something changes, or with status 7 after two seconds.
+The phone remembers what it sent last. If key 8 in a request names a different picture, a message got lost and the phone sends all tiles. Tiles count as unchanged if they are off by no more than typical camera noise, or if a new version would hardly be better. If no tile changed, the phone doesn't answer. It keeps checking the camera and answers as soon as something changes, or with status 7 after two seconds.
 
 The phone scales the selected area before encoding. It halves the image repeatedly first, so that fine detail is averaged and not skipped. Watches accept up to 8,200 bytes per AppMessage, measured with `app_message_inbox_size_maximum()` on Time 2 and 2 Duo in the emulator. The SDK only guarantees 124.
 
@@ -127,6 +127,17 @@ These sizes come from the real encoder with 3∶4 portraits for Time 2. Six samp
 | Panning by 3% per picture | 6,508 B | 5,730 B | 3,331 B | 2,755 B |
 
 The watch draws only the tiles that changed. Counted with Valgrind on x86, a whole colour picture took 1.8 million instructions and the changes for one moving person 0.7 million.
+
+One phone with Android 17 and a Time 2 took these times per update with version 0.17, mostly while panning. The values are medians.
+
+| Step | Time |
+| --- | ---: |
+| Screenshot | 27–34 ms |
+| Processing | 89–100 ms |
+| Sending until the watch confirms, 5.4 kB on average | 134–159 ms |
+| Total from screenshot to watch | 263–289 ms |
+
+Updates below 4,000 bytes averaged 2,158 bytes in 69 ms, larger ones 6,427 bytes in 148 ms. That corresponds to about 54 kB per second plus 30 ms per message. Version 0.18 processes pictures faster.
 
 Byte and instruction counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute. When you leave the camera, stop the preview or close the watch app, the phone logs how many pictures it sent, their size and how long each step took. Sending includes the confirmation from the watch, but not drawing the picture.
 

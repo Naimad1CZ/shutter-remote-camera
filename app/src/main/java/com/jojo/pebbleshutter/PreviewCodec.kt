@@ -158,9 +158,20 @@ internal object PreviewCodec {
         /** Mean square difference between the tile and another version of it. */
         private fun error(other: FloatArray, offset: Int = 0): Float {
             var sum = 0f
-            for (i in tile.indices) {
-                val d = tile[i] - other[offset + i]
-                sum += d * d * if (spec.color) WEIGHTS[i % 3] else 1f
+            if (!spec.color) {
+                for (i in tile.indices) {
+                    val d = tile[i] - other[offset + i]
+                    sum += d * d
+                }
+                return sum / TILE
+            }
+            var i = 0
+            while (i < tile.size) {
+                val r = tile[i] - other[offset + i]
+                val g = tile[i + 1] - other[offset + i + 1]
+                val b = tile[i + 2] - other[offset + i + 2]
+                sum += RED * r * r + GREEN * g * g + BLUE * b * b
+                i += 3
             }
             return sum / TILE
         }
@@ -169,10 +180,22 @@ internal object PreviewCodec {
         private fun oldError(offset: Int) =
             if (onlyFull || old == null) Float.POSITIVE_INFINITY else error(old, offset)
 
+        // This runs for hundreds of tiles per picture, so it reuses its arrays and avoids creating objects.
+        private val mean = FloatArray(3)
+        private val first = FloatArray(3)
+        private val last = FloatArray(3)
+        private val spread = FloatArray(9)
+        private val axis = FloatArray(3)
+        private val next = FloatArray(3)
+        private val steps = IntArray(12)
+        private val picked = IntArray(TILE)
+
         private fun color(offset: Int): Int {
             val oldError = oldError(offset)
             if (oldError < KEEP_COLOR_ERROR) return KEEP
-            val mean = FloatArray(3) { c -> (0 until TILE).sumOf { tile[it * 3 + c].toDouble() }.toFloat() / TILE }
+            mean.fill(0f)
+            for (i in tile.indices) mean[i % 3] += tile[i]
+            for (c in 0..2) mean[c] /= TILE
             val single = rgb565(mean)
             for (i in flat.indices) flat[i] = expand(single, i % 3).toFloat()
             val flatError = error(flat)
@@ -183,33 +206,46 @@ internal object PreviewCodec {
             }
 
             // Find the two ends of a line through the colours of the tile, then improve them twice.
-            var (a, b) = ends(mean)
+            findEnds()
             var bestError = Float.POSITIVE_INFINITY
-            var bestEnds = 0 to 0
+            var bestFirst = 0
+            var bestLast = 0
             var bestIndices = 0L
             for (round in 0..2) {
-                val first = rgb565(a)
-                val last = rgb565(b)
-                val steps = IntArray(12) { (expand(first, it % 3) * (3 - it / 3) + expand(last, it % 3) * (it / 3) + 1) / 3 }
+                val a = rgb565(first)
+                val b = rgb565(last)
+                for (c in 0..2) {
+                    val from = expand(a, c)
+                    val to = expand(b, c)
+                    for (i in 0..3) steps[i * 3 + c] = (from * (3 - i) + to * i + 1) / 3
+                }
                 var indices = 0L
-                val picked = IntArray(TILE)
                 for (p in 0 until TILE) {
-                    picked[p] = (0..3).minBy { i ->
-                        var d = 0f
-                        for (c in 0..2) d += WEIGHTS[c] * (tile[p * 3 + c] - steps[i * 3 + c]).let { it * it }
-                        d
+                    var closest = 0
+                    var distance = Float.POSITIVE_INFINITY
+                    for (i in 0..3) {
+                        val red = tile[p * 3] - steps[i * 3]
+                        val green = tile[p * 3 + 1] - steps[i * 3 + 1]
+                        val blue = tile[p * 3 + 2] - steps[i * 3 + 2]
+                        val d = RED * red * red + GREEN * green * green + BLUE * blue * blue
+                        if (d < distance) {
+                            distance = d
+                            closest = i
+                        }
                     }
-                    indices = indices shl 2 or picked[p].toLong()
-                    for (c in 0..2) full[p * 3 + c] = steps[picked[p] * 3 + c].toFloat()
+                    picked[p] = closest
+                    indices = indices shl 2 or closest.toLong()
+                    for (c in 0..2) full[p * 3 + c] = steps[closest * 3 + c].toFloat()
                 }
                 val e = error(full)
                 if (e < bestError) {
                     bestError = e
-                    bestEnds = first to last
+                    bestFirst = a
+                    bestLast = b
                     bestIndices = indices
                     full.copyInto(best)
                 }
-                if (round < 2) fit(picked)?.let { a = it.first; b = it.second }
+                if (round == 2 || !fitEnds()) break
             }
             if (oldError <= bestError * KEEP_RATIO) return KEEP
             if (!onlyFull && flatError <= bestError) {
@@ -218,23 +254,29 @@ internal object PreviewCodec {
                 return FLAT
             }
             best.copyInto(shown, offset)
-            put(bestEnds.first, 2)
-            put(bestEnds.second, 2)
+            put(bestFirst, 2)
+            put(bestLast, 2)
             put((bestIndices shr 32).toInt(), 4)
             put(bestIndices.toInt(), 4)
             return FULL
         }
 
         /** The extremes along the direction in which the colours vary the most. */
-        private fun ends(mean: FloatArray): Pair<FloatArray, FloatArray> {
-            val spread = FloatArray(9)
-            for (p in 0 until TILE) for (i in 0..8)
-                spread[i] += (tile[p * 3 + i / 3] - mean[i / 3]) * (tile[p * 3 + i % 3] - mean[i % 3])
-            var axis = (0..2).maxBy { spread[it * 4] }.let { start -> FloatArray(3) { spread[start * 3 + it] } }
+        private fun findEnds() {
+            spread.fill(0f)
+            for (p in 0 until TILE) for (r in 0..2) for (c in 0..2)
+                spread[r * 3 + c] += (tile[p * 3 + r] - mean[r]) * (tile[p * 3 + c] - mean[c])
+            var start = 0
+            for (c in 1..2) if (spread[c * 4] > spread[start * 4]) start = c
+            for (c in 0..2) axis[c] = spread[start * 3 + c]
             repeat(4) {
-                val next = FloatArray(3) { r -> (0..2).sumOf { (spread[r * 3 + it] * axis[it]).toDouble() }.toFloat() }
-                val length = sqrt(next.sumOf { (it * it).toDouble() }).toFloat()
-                if (length > 0) axis = FloatArray(3) { next[it] / length }
+                var length = 0f
+                for (r in 0..2) {
+                    next[r] = spread[r * 3] * axis[0] + spread[r * 3 + 1] * axis[1] + spread[r * 3 + 2] * axis[2]
+                    length += next[r] * next[r]
+                }
+                length = sqrt(length)
+                if (length > 0) for (c in 0..2) axis[c] = next[c] / length
             }
             var low = Float.POSITIVE_INFINITY
             var high = Float.NEGATIVE_INFINITY
@@ -244,16 +286,19 @@ internal object PreviewCodec {
                 low = min(low, along)
                 high = max(high, along)
             }
-            return FloatArray(3) { mean[it] + axis[it] * low } to FloatArray(3) { mean[it] + axis[it] * high }
+            for (c in 0..2) {
+                first[c] = mean[c] + axis[c] * low
+                last[c] = mean[c] + axis[c] * high
+            }
         }
 
         /** Least squares: the ends that fit best if each pixel keeps its position between them. */
-        private fun fit(picked: IntArray): Pair<FloatArray, FloatArray>? {
+        private fun fitEnds(): Boolean {
             var aa = 0f
             var ab = 0f
             var bb = 0f
-            val ta = FloatArray(3)
-            val tb = FloatArray(3)
+            axis.fill(0f)
+            next.fill(0f)
             for (p in 0 until TILE) {
                 val b = picked[p] / 3f
                 val a = 1 - b
@@ -261,13 +306,17 @@ internal object PreviewCodec {
                 ab += a * b
                 bb += b * b
                 for (c in 0..2) {
-                    ta[c] += a * tile[p * 3 + c]
-                    tb[c] += b * tile[p * 3 + c]
+                    axis[c] += a * tile[p * 3 + c]
+                    next[c] += b * tile[p * 3 + c]
                 }
             }
             val det = aa * bb - ab * ab
-            if (det < 0.001f) return null
-            return FloatArray(3) { (ta[it] * bb - tb[it] * ab) / det } to FloatArray(3) { (tb[it] * aa - ta[it] * ab) / det }
+            if (det < 0.001f) return false
+            for (c in 0..2) {
+                first[c] = (axis[c] * bb - next[c] * ab) / det
+                last[c] = (next[c] * aa - axis[c] * ab) / det
+            }
+            return true
         }
 
         private fun grey(offset: Int): Int {
@@ -303,7 +352,9 @@ internal object PreviewCodec {
     }
 
     // How much an error in red, green and blue matters
-    private val WEIGHTS = floatArrayOf(2 / 6f, 3 / 6f, 1 / 6f)
+    private const val RED = 2 / 6f
+    private const val GREEN = 3 / 6f
+    private const val BLUE = 1 / 6f
 
     private fun rgb565(c: FloatArray): Int {
         fun level(value: Float, top: Int) = (value.coerceIn(0f, 255f) * top / 255).roundToInt()

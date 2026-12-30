@@ -9,6 +9,7 @@ import io.rebble.pebblekit2.common.model.ReceiveResult
 import io.rebble.pebblekit2.common.model.TransmissionResult
 import io.rebble.pebblekit2.common.model.WatchIdentifier
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -150,7 +151,9 @@ class ShutterListenerService : BasePebbleListenerService() {
     }
 
     override fun onAppOpened(watchappUUID: UUID, watch: WatchIdentifier) {
-        if (watchappUUID == WATCHAPP_UUID) ShutterService.log("Shutter Remote opened on the watch")
+        if (watchappUUID != WATCHAPP_UUID) return
+        ShutterService.log("Shutter Remote opened on the watch")
+        coroutineScope.launch(Dispatchers.Default) { WatchColors.prepare() }
     }
 
     override fun onAppClosed(watchappUUID: UUID, watch: WatchIdentifier) {

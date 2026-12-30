@@ -24,7 +24,7 @@
 #define TIMER_SECONDS 3
 #define REPLY_TIMEOUT_MS 4000
 #define STATUS_SHOW_MS 3500
-#define FRAME_INTERVAL_MS 500
+#define FRAME_INTERVAL_MS 330 // shortest pause between requests, the phone sets the actual rate
 #define PREVIEW_RETRY_MS 1000
 #define CAMERA_WAIT_MS 10000
 #define FRAME_TIMEOUT_MS 4000

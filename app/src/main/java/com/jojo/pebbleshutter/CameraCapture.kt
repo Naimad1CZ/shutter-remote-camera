@@ -16,6 +16,9 @@ internal const val OPEN_CAMERA = "Open the saved camera full screen."
 internal const val BUSY = "Capture too soon. Try again in a moment."
 private const val BLOCKED = "Could not read the viewfinder. The camera may block screenshots."
 
+// Android 11 rejects intervals of 1,000 ms or less. Later versions use 333 ms.
+internal val MIN_CAPTURE_INTERVAL_MS = if (Build.VERSION.SDK_INT == 30) 1050L else 350L
+
 internal data class CameraWindow(val id: Int, val rotation: Int, val bounds: Rect)
 
 /** Called on the main thread. A package learned for shutter control is required even for setup.
@@ -93,8 +96,7 @@ internal fun ShutterService.captureCamera(
     }
     try {
         val executor = Dispatchers.Default.asExecutor()
-        // Android 11 rejects intervals of 1,000 ms or less. Later versions use 333 ms.
-        nextCaptureAt = SystemClock.uptimeMillis() + if (Build.VERSION.SDK_INT == 30) 1050 else 350
+        nextCaptureAt = SystemClock.uptimeMillis() + MIN_CAPTURE_INTERVAL_MS
         if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(window.id, executor, result)
         else takeScreenshot(Display.DEFAULT_DISPLAY, executor, result)
     } catch (e: RuntimeException) {

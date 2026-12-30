@@ -19,6 +19,11 @@ class Store(context: Context) {
         get() = prefs.getBoolean("previewColor", true)
         set(v) = prefs.edit().putBoolean("previewColor", v).apply()
 
+    /** Almost three updates per second instead of two. */
+    var previewSmooth: Boolean
+        get() = prefs.getBoolean("previewSmooth", false)
+        set(v) = prefs.edit().putBoolean("previewSmooth", v).apply()
+
     val previewRecipient: String? get() = prefs.getString("previewRecipient", null)
 
     val previewEnabled: Boolean
@@ -72,7 +77,7 @@ class Store(context: Context) {
     fun forgetPreview(resetColor: Boolean = true) {
         val edit = prefs.edit().removeLegacyCrop().remove("cropPackage")
             .remove("orderedPreviewLayouts").remove("previewRecipient")
-        if (resetColor) edit.remove("previewColor")
+        if (resetColor) edit.remove("previewColor").remove("previewSmooth")
         edit.apply()
     }
 

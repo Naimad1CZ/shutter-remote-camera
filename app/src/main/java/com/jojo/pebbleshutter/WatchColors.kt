@@ -1,6 +1,5 @@
 package com.jojo.pebbleshutter
 
-import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.pow
 
@@ -51,6 +50,9 @@ internal object WatchColors {
 
     private const val GRID = 9
     private const val CELL = 255f / (GRID - 1)
+    private const val STEP_B = 3
+    private const val STEP_G = GRID * 3
+    private const val STEP_R = GRID * GRID * 3
 
     /** Nominal colours for a coarse grid of wanted ones. Worked out once, then interpolated for each pixel. */
     private val nominal: FloatArray by lazy {
@@ -86,24 +88,35 @@ internal object WatchColors {
         table
     }
 
+    /** Work out the table ahead of time, so that the first picture isn't late. */
+    fun prepare() {
+        nominal
+    }
+
+    // Grid cell and position in it for each level of a channel
+    private val cell = IntArray(256) { (it / CELL).toInt().coerceAtMost(GRID - 2) }
+    private val part = FloatArray(256) { it / CELL - cell[it] }
+
     /** Replace each wanted colour with the nominal one, as three values from 0 to 255 per pixel. */
     fun correct(pixels: IntArray): FloatArray {
+        val table = nominal
         val out = FloatArray(pixels.size * 3)
-        val at = IntArray(3)
-        val part = FloatArray(3)
         for (i in pixels.indices) {
+            val r = pixels[i] shr 16 and 255
+            val g = pixels[i] shr 8 and 255
+            val b = pixels[i] and 255
+            val at = ((cell[r] * GRID + cell[g]) * GRID + cell[b]) * 3
+            val x = part[r]
+            val y = part[g]
+            val z = part[b]
             for (c in 0..2) {
-                val position = (pixels[i] shr (16 - 8 * c) and 255) / CELL
-                at[c] = position.toInt().coerceAtMost(GRID - 2)
-                part[c] = position - at[c]
-            }
-            for (corner in 0..7) {
-                val r = corner shr 2
-                val g = corner shr 1 and 1
-                val b = corner and 1
-                val weight = abs(1 - r - part[0]) * abs(1 - g - part[1]) * abs(1 - b - part[2])
-                val cell = (((at[0] + r) * GRID + at[1] + g) * GRID + at[2] + b) * 3
-                for (c in 0..2) out[i * 3 + c] += weight * nominal[cell + c]
+                val n = at + c
+                val low = (table[n] * (1 - z) + table[n + STEP_B] * z) * (1 - y) +
+                    (table[n + STEP_G] * (1 - z) + table[n + STEP_G + STEP_B] * z) * y
+                val m = n + STEP_R
+                val high = (table[m] * (1 - z) + table[m + STEP_B] * z) * (1 - y) +
+                    (table[m + STEP_G] * (1 - z) + table[m + STEP_G + STEP_B] * z) * y
+                out[i * 3 + c] = low * (1 - x) + high * x
             }
         }
         return out

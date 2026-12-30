@@ -12,11 +12,15 @@ android {
         applicationId = "com.jojo.pebbleshutter"
         minSdk = 26
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.17-preview"
+        versionCode = 20
+        versionName = "0.18-preview"
     }
 
     buildTypes {
+        debug {
+            // Android runs debuggable apps slower, which delays the preview. Set to true to attach a debugger.
+            isDebuggable = false
+        }
         release {
             isMinifyEnabled = false
         }

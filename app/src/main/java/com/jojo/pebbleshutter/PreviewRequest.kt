@@ -28,13 +28,14 @@ private const val RETRY = 6
 
 private const val UNCHANGED = 7
 
-private const val CHECK_EVERY_MS = 500L
+private const val NORMAL_INTERVAL_MS = 500L
 private const val ANSWER_AFTER_MS = 2_000L
 private const val CAMERA_GRACE_MS = 1_000L
 
 /** The answer to the watch, and what it shows after drawing it if there's a new picture. */
 internal class PreviewReply(
-    val message: ByteArray, val shown: ShownPicture? = null, val captureMs: Long = 0, val processMs: Long = 0
+    val message: ByteArray, val shown: ShownPicture? = null,
+    val captureMs: Long = 0, val scaleMs: Long = 0, val encodeMs: Long = 0
 ) {
     val failed get() = message[1].toInt() !in intArrayOf(0, RETRY, UNCHANGED)
 }
@@ -56,11 +57,11 @@ internal suspend fun previewFrame(
         // The watch gives up after 4 seconds, so let it know in time that the phone is still there.
         if (check - started >= ANSWER_AFTER_MS)
             return PreviewReply(byteArrayOf(token, (if (before == null) RETRY else UNCHANGED).toByte()))
-        delay((check + CHECK_EVERY_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        delay(100)
     }
 }
 
-/** Capture one image. Returns null if the watch already shows it, or if the phone was turned meanwhile.
+/** Capture one image. Returns null if there's no news for the watch, or if the phone was turned meanwhile.
  * The watch only has room for a short message, so the exact reason for a failure goes to the log. */
 private suspend fun nextPicture(
     context: Context, token: Byte, screen: WatchScreen, before: ShownPicture?
@@ -69,24 +70,21 @@ private suspend fun nextPicture(
         ShutterService.logPreview(reason)
         return PreviewReply(byteArrayOf(token, status.toByte()))
     }
-    fun needSetup() = error(NEED_SETUP, "not set up for this camera and Pebble app")
     if (Build.VERSION.SDK_INT < 30) return error(UNSUPPORTED, "needs Android 11 or later")
     val service = ShutterService.instance ?: return error(SERVICE_OFF, "the service is off")
     val store = Store(context)
-    val pkg = store.cameraPackage ?: return needSetup()
-    val recipient = store.previewRecipient ?: return needSetup()
-    val picker = DefaultPebbleAndroidAppPicker.getInstance(context)
-    if (!store.previewEnabled || picker.getCurrentlySelectedApp() != recipient) return needSetup()
-    val wait = service.nextCaptureAt - SystemClock.uptimeMillis()
-    if (wait > 0) {
-        delay(wait)
-        if (!store.previewEnabled || store.previewRecipient != recipient ||
-            picker.getCurrentlySelectedApp() != recipient) return needSetup()
-    }
+    // Android limits the rate to almost three screenshots per second. By default, take only two to save power.
+    val pause = if (store.previewSmooth) 0 else NORMAL_INTERVAL_MS - MIN_CAPTURE_INTERVAL_MS
+    delay(service.nextCaptureAt + pause - SystemClock.uptimeMillis())
+    val pkg = store.cameraPackage
+    if (pkg == null || !store.previewEnabled ||
+        DefaultPebbleAndroidAppPicker.getInstance(context).getCurrentlySelectedApp() != store.previewRecipient)
+        return error(NEED_SETUP, "not set up for this camera and Pebble app")
     val window = service.cameraWindow(pkg) ?: return error(NO_CAMERA,
         "waiting for $pkg, on screen now: ${service.rootInActiveWindow?.packageName ?: "nothing visible"}")
     service.trackOrientation()
     val requested = SystemClock.elapsedRealtime()
+    // This also checks that the same camera window is still in front after the capture.
     val result = withTimeoutOrNull(3000) {
         suspendCancellableCoroutine<Pair<Bitmap?, String?>> { pending ->
             service.captureCamera(pkg, window) { bitmap, reason ->
@@ -94,22 +92,20 @@ private suspend fun nextPicture(
             }
         }
     } ?: return error(NO_IMAGE, "the screenshot took longer than 3 s")
-    // Turning the phone also changes the camera window. That's no reason to clear the picture on the watch.
-    fun turned() = service.cameraWindow(pkg).let { it != null && it != window }
-    if (result.first == null && turned()) return null
-    val image = result.first ?: return error(when (result.second) {
-        OPEN_CAMERA -> NO_CAMERA
-        BUSY -> RETRY
-        else -> NO_IMAGE
-    }, result.second.orEmpty())
     val captured = SystemClock.elapsedRealtime()
-    val layout = PreviewLayout(image.width, image.height, window.rotation)
-    val turns = previewTurns(window.rotation, service.deviceTurn)
-    val framing = store.cameraFraming(layout, turns)
-    val frame = try {
-        if (framing == null) return error(NEED_SETUP, "no saved layout fits ${layout.upright(turns).run { "$title, $sizeLabel" }}")
+    val image = result.first ?: return when (result.second) {
+        BUSY -> null
+        // Turning the phone also changes the camera window. That's no reason to clear the picture on the watch.
+        OPEN_CAMERA -> if (service.cameraWindow(pkg) != null) null else error(NO_CAMERA, "the camera closed during the capture")
+        else -> error(NO_IMAGE, result.second.orEmpty())
+    }
+    try {
+        val layout = PreviewLayout(image.width, image.height, window.rotation)
+        val turns = previewTurns(window.rotation, service.deviceTurn)
+        val framing = store.cameraFraming(layout, turns)
+            ?: return error(NEED_SETUP, "no saved layout fits ${layout.upright(turns).run { "$title, $sizeLabel" }}")
         val preferColor = store.previewColor
-        withContext(Dispatchers.Default) {
+        return withContext(Dispatchers.Default) {
             val (w, h) = layout
             val area = service.liveFraming.area(layout, framing, SystemClock.elapsedRealtime(), image::getPixel)
             // Round outward so the complete viewfinder stays visible.
@@ -117,19 +113,16 @@ private suspend fun nextPicture(
                 ceil(area.right * w).toInt(), ceil(area.bottom * h).toInt())
             check(Rect(0, 0, w, h).contains(crop)) { "invalid frame $area" }
             val spec = PreviewCodec.frameSpec(crop.width(), crop.height(), screen, preferColor, turns)
-            PreviewCodec.encode(token, scaledPixels(image, crop, spec, turns), spec, before)
+            val pixels = scaledPixels(image, crop, spec, turns)
+            val scaled = SystemClock.elapsedRealtime()
+            PreviewCodec.encode(token, pixels, spec, before)?.let {
+                ShutterService.logPreview("sending ${spec.width} × ${spec.height} in ${if (spec.color) "colour" else "black and white"}")
+                PreviewReply(it.message, it.shown, captured - requested, scaled - captured, SystemClock.elapsedRealtime() - scaled)
+            }
         }
     } finally {
         image.recycle()
     }
-    // Consent, activity and the selected companion may have changed during capture/encoding.
-    if (picker.getCurrentlySelectedApp() != recipient || store.previewRecipient != recipient ||
-        store.cameraFraming(layout, turns) != framing) return needSetup()
-    if (turned() || previewTurns(window.rotation, service.deviceTurn) != turns) return null
-    if (service.cameraWindow(pkg) != window) return error(NO_CAMERA, "the camera closed during the capture")
-    if (frame == null) return null
-    ShutterService.logPreview(frame.shown.spec.run { "sending $width × $height in ${if (color) "colour" else "black and white"}" })
-    return PreviewReply(frame.message, frame.shown, captured - requested, SystemClock.elapsedRealtime() - captured)
 }
 
 private fun scaledPixels(image: Bitmap, crop: Rect, spec: PreviewCodec.FrameSpec, turns: Int): IntArray {

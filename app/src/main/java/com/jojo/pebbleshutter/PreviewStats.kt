@@ -2,7 +2,8 @@ package com.jojo.pebbleshutter
 
 /** What the preview sent and how long it took, for the log. */
 internal class PreviewStats {
-    private class Picture(val bytes: Int, val captureMs: Long, val processMs: Long, val sentAt: Long, val confirmedAt: Long) {
+    private class Picture(val reply: PreviewReply, val sentAt: Long, val confirmedAt: Long) {
+        val bytes get() = reply.message.size
         val sendMs get() = confirmedAt - sentAt
     }
     private val pictures = ArrayList<Picture>()
@@ -22,7 +23,7 @@ internal class PreviewStats {
             confirmedAt == null -> lost++
             answer.shown == null -> short++
             else -> {
-                pictures.add(Picture(answer.message.size, answer.captureMs, answer.processMs, sentAt, confirmedAt))
+                pictures.add(Picture(answer, sentAt, confirmedAt))
                 waitingSince = confirmedAt
             }
         }
@@ -39,11 +40,12 @@ internal class PreviewStats {
         val rate = pictures.zipWithNext { a, b -> b.sentAt - a.sentAt }.filter { it < 1_500 }
         return "Preview: ${pictures.size} pictures, ${pictures.sumOf { it.bytes } / pictures.size} bytes on average, " +
             "${pictures.maxOf { it.bytes }} at most. $short short answers, $lost not confirmed.\n" +
-            "  screenshot ${times(pictures.map { it.captureMs })}\n" +
-            "  processing ${times(pictures.map { it.processMs })}\n" +
+            "  screenshot ${times(pictures.map { it.reply.captureMs })}\n" +
+            "  scaling ${times(pictures.map { it.reply.scaleMs })}\n" +
+            "  encoding ${times(pictures.map { it.reply.encodeMs })}\n" +
             "  sending ${times(pictures.map { it.sendMs })}\n" +
             "  under 4000 bytes: ${speed(small)}, above: ${speed(large)}\n" +
-            "  from screenshot to watch ${times(pictures.map { it.captureMs + it.processMs + it.sendMs })}\n" +
+            "  from screenshot to watch ${times(pictures.map { it.reply.run { captureMs + scaleMs + encodeMs } + it.sendMs })}\n" +
             (if (pauses.isEmpty()) "" else "  until the next request ${times(pauses)}\n") +
             (if (rate.isEmpty()) "" else "  between pictures ${times(rate)}")
     }
