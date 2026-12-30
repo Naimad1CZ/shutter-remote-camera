@@ -71,7 +71,7 @@ Under **Preview settings**, **Colour when available** uses all 64 colours of Peb
 | Middle | Press the shutter, start a countdown or cancel a running countdown |
 | Down | Show or hide the preview |
 
-Preview starts off. When enabled it keeps updating through the countdown, pauses for the shutter and resumes after the reply. The preview updates twice per second and sends only the parts of the picture that changed. **Preview settings → Smoother preview** raises this to almost three, which uses more of the watch’s battery while something moves. Bluetooth speed and capture time can reduce this rate. Android 11 allows about one screenshot per second. A short vibration on the watch acknowledges a shutter press. A double vibration indicates a problem. The phone doesn’t vibrate when it takes a photo, so that the picture stays sharp. The phone cannot verify that the camera saved the file.
+Preview starts off. When enabled it keeps updating through the countdown, pauses for the shutter and resumes after the reply. The preview updates almost three times per second and sends only the parts of the picture that changed. To save battery on the watch, choose 2 or 1 under **Preview settings → Updates per second**. Bluetooth speed and capture time can reduce this rate. Android 11 allows about one screenshot per second. A short vibration on the watch acknowledges a shutter press. A double vibration indicates a problem. The phone doesn’t vibrate when it takes a photo, so that the picture stays sharp. The phone cannot verify that the camera saved the file.
 
 ## Privacy and troubleshooting
 

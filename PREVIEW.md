@@ -49,7 +49,7 @@ Editing a layout keeps its place in the saved order. Older versions used an unor
 
 ### Timing and framing
 
-The watch asks for a new frame at most every 330 ms, with only one outstanding. The phone sets the actual rate. It takes a screenshot every 500 ms, or every 350 ms with **Smoother preview** turned on. A slow transfer delays the next request without building up a queue. The watch keeps updating during the three-second countdown, gives the shutter priority when it fires and ignores stale replies. While nothing changes, the phone answers only every two seconds. An unanswered request times out after four seconds. The watch then asks again and leaves the last frame on screen. It stops the preview after three failures in a row. If the camera is unavailable, the watch clears the last frame and checks once per second for up to ten seconds. Press **Down** to cancel at any time.
+The watch asks for a new frame at most every 330 ms, with only one outstanding. The phone sets the actual rate. It takes a screenshot every 350 ms by default, or every 500 or 1,000 ms if you choose 2 or 1 updates per second. A slow transfer delays the next request without building up a queue. The watch keeps updating during the three-second countdown, gives the shutter priority when it fires and ignores stale replies. While nothing changes, the phone answers only every two seconds. An unanswered request times out after four seconds. The watch then asks again and leaves the last frame on screen. It stops the preview after three failures in a row. If the camera is unavailable, the watch clears the last frame and checks once per second for up to ten seconds. Press **Down** to cancel at any time.
 
 Android 12 and later reject a second screenshot of the same window within 333 ms, so three updates per second are the limit. The phone spaces screenshots at least 1,050 ms apart on [Android 11](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-11.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L654) and 350 ms apart on [Android 12 and later](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-12.0.0_r1/core/java/android/accessibilityservice/AccessibilityService.java#L688). Actual refresh rate also depends on capture, encoding and Bluetooth transfer time.
 
@@ -128,16 +128,19 @@ These sizes come from the real encoder with 3∶4 portraits for Time 2. Six samp
 
 The watch draws only the tiles that changed. Counted with Valgrind on x86, a whole colour picture took 1.8 million instructions and the changes for one moving person 0.7 million.
 
-One phone with Android 17 and a Time 2 took these times per update with version 0.17, mostly while panning. The values are medians.
+One phone with Android 17 and a Time 2 took these times per update with version 0.18, mostly while panning. The values are medians. No picture got lost.
 
-| Step | Time |
-| --- | ---: |
-| Screenshot | 27–34 ms |
-| Processing | 89–100 ms |
-| Sending until the watch confirms, 5.4 kB on average | 134–159 ms |
-| Total from screenshot to watch | 263–289 ms |
+| Step | 2 per second | 3 per second |
+| --- | ---: | ---: |
+| Pictures | 130 | 148 |
+| Average size | 6.5 kB | 6.4 kB |
+| Screenshot | 33–34 ms | 34 ms |
+| Scaling and encoding | 32–40 ms | 39 ms |
+| Sending until the watch confirms | 200–202 ms | 193 ms |
+| Total from screenshot to watch | 269–277 ms | 270 ms |
+| Between two pictures | 506–508 ms | 355 ms |
 
-Updates below 4,000 bytes averaged 2,158 bytes in 69 ms, larger ones 6,427 bytes in 148 ms. That corresponds to about 54 kB per second plus 30 ms per message. Version 0.18 processes pictures faster.
+The speed of the connection varies. Updates of about 6.5 kB took 148 ms on one day and about 205 ms on another.
 
 Byte and instruction counts alone cannot determine battery life. The display, radio, CPU, packet retries and active time all contribute. When you leave the camera, stop the preview or close the watch app, the phone logs how many pictures it sent, their size and how long each step took. Sending includes the confirmation from the watch, but not drawing the picture.
 

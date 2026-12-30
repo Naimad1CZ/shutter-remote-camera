@@ -52,7 +52,7 @@ class MainActivity : Activity() {
     private lateinit var previewForget: Button
     private lateinit var mono: RadioButton
     private lateinit var color: RadioButton
-    private lateinit var smooth: CheckBox
+    private lateinit var rates: Map<Int, RadioButton>
     private val badges = ArrayList<TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -330,15 +330,18 @@ class MainActivity : Activity() {
             addView(mono)
         })
         options.addView(label("Black and white sends about half as much data, which saves battery on the watch. Monochrome watches always use it.", 14f, grey), margins(6))
-        smooth = CheckBox(this).apply {
-            text = "Smoother preview"
-            minHeight = dp(44)
-            setTextColor(Color.WHITE)
-            isSaveEnabled = false
-            setOnClickListener { store.previewSmooth = isChecked }
+        rates = listOf(3, 2, 1).associateWith { rate ->
+            option(rate.toString()).apply { setOnClickListener { store.previewRate = rate } }
         }
-        options.addView(smooth, margins(6))
-        options.addView(label("Almost 3 updates per second instead of 2. While something moves, this uses more of the watch’s battery.", 14f, grey))
+        // Android 11 allows only one screenshot per second.
+        if (Build.VERSION.SDK_INT >= 31) {
+            options.addView(label("Updates per second", 15f, Color.WHITE), margins(14))
+            options.addView(RadioGroup(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                for (button in rates.values) addView(button, RadioGroup.LayoutParams(0, RadioGroup.LayoutParams.WRAP_CONTENT, 1f))
+            })
+            options.addView(label("Fewer updates save battery on the watch while something moves. A still scene uses very little either way.", 14f, grey), margins(6))
+        }
         previewForget = button("Turn off preview and forget layouts", primary = false) {
             AlertDialog.Builder(this).setTitle("Forget all preview layouts?")
                 .setMessage("The shutter will still work. You'll need to set up preview again.")
@@ -417,7 +420,7 @@ class MainActivity : Activity() {
             previewForget.visibility = if (preview) View.VISIBLE else View.GONE
             showLayouts(preview)
             (if (store.previewColor) color else mono).isChecked = true
-            smooth.isChecked = store.previewSmooth
+            rates[store.previewRate]?.isChecked = true
         }
         status.text = when {
             !ready -> "Steps 1 and 2 set up the shutter. The test photo and watch preview are optional."

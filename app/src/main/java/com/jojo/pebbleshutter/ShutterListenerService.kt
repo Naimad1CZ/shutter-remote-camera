@@ -136,7 +136,8 @@ class ShutterListenerService : BasePebbleListenerService() {
             val problem = if (result == null) "the Pebble app is unavailable"
                 else result[watch]?.takeIf { it != TransmissionResult.Success }?.toString()
             if (problem != null) {
-                if (KEY_FRAME in data) ShutterService.logPreview("a frame did not reach the watch: $problem")
+                if (result?.get(watch) == TransmissionResult.FailedDifferentAppOpen) ShutterService.logPreview("the watch app was closed")
+                else if (KEY_FRAME in data) ShutterService.logPreview("a frame did not reach the watch: $problem")
                 else ShutterService.log("Could not reply to the watch: $problem")
             }
             return problem == null

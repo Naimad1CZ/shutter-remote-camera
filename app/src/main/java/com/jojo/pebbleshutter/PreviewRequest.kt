@@ -28,7 +28,6 @@ private const val RETRY = 6
 
 private const val UNCHANGED = 7
 
-private const val NORMAL_INTERVAL_MS = 500L
 private const val ANSWER_AFTER_MS = 2_000L
 private const val CAMERA_GRACE_MS = 1_000L
 
@@ -73,8 +72,8 @@ private suspend fun nextPicture(
     if (Build.VERSION.SDK_INT < 30) return error(UNSUPPORTED, "needs Android 11 or later")
     val service = ShutterService.instance ?: return error(SERVICE_OFF, "the service is off")
     val store = Store(context)
-    // Android limits the rate to almost three screenshots per second. By default, take only two to save power.
-    val pause = if (store.previewSmooth) 0 else NORMAL_INTERVAL_MS - MIN_CAPTURE_INTERVAL_MS
+    // Android limits the rate to almost three screenshots per second, and to one on Android 11.
+    val pause = (1000L / store.previewRate - MIN_CAPTURE_INTERVAL_MS).coerceAtLeast(0)
     delay(service.nextCaptureAt + pause - SystemClock.uptimeMillis())
     val pkg = store.cameraPackage
     if (pkg == null || !store.previewEnabled ||
